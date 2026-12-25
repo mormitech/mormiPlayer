@@ -167,3 +167,31 @@ Theora/OGG: decoder present, untested (#88).
 | App icon, native macOS menu bar | ⬜ | #86, #87 |
 | Media keys / Now Playing, keep the display awake | ⬜ | #79, #80 |
 | DirectShow filters, EVR/madVR renderers, Logitech LCD… | ➖ | #89 |
+
+## MPC-BE additions
+
+MPC-BE (Aleksoid1978/MPC-BE) is the actively developed fork of MPC-HC. Its menus, commands
+(`src/apps/mplayerc/resource.h`), option pages (`mplayerc.rc`) and changelog were compared
+with MPC-HC's. These features exist only in MPC-BE and are labelled
+[`mpc-be`](https://github.com/mormitech/mormiPlayer/issues?q=label%3Ampc-be). Its decoder work
+(VVC/H.266, Dolby AC-4, Dolby Vision fixes) comes mostly from FFmpeg, so libmpv already has it.
+
+| MPC-BE | Status | Ticket |
+|---|---|---|
+| YouTube / web video through yt-dlp, with format, fps, HDR and audio-language preferences | ⬜ | #91 |
+| History window: search, Enter plays, remove, copy paths | ⬜ | #92 |
+| Multiple playlists in tabs, folder (Explorer) playlist | ⬜ | #93 |
+| Playlist sort, randomize/restore, remove missing, clipboard, search bar, dock position | ⬜ | #94 |
+| Copy frame to clipboard, add to playlist from clipboard | ⬜ | #95 |
+| Load external audio, dub folders | ⬜ | #96 |
+| Sound processing: channel mixer, bass to LFE, center level, gain, filter presets | ⬜ | #97 |
+| Stereo 3D modes and stereo subtitles | ⬜ | #98 |
+| Remaining time, milliseconds, zero hours, clock in the OSD | ⬜ | #99 |
+| Full-screen flybar | ⬜ | #100 |
+| Medium and keyframe jumps, Jump to Beginning | ⬜ | #101 |
+| Subtitle Enable, Forced only, Reload, auto-reload, LRC lyrics | ⬜ | #102 |
+| Move to primary screen, toggle drag-by-video | ⬜ | #103 |
+| HDR / Dolby Vision output, tone mapping | ⬜ | #104 |
+| Next/previous video stream | ⬜ | #105 |
+| Portable settings | ⬜ | #106 |
+| Seek preview, dark theme options, extra After Playback actions, media controls, subtitle preferences | ⬜ | notes on #12, #13, #56, #79, #60 |
