@@ -3,7 +3,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod mpv;
+mod folder;
 mod remind;
+mod settings;
 mod ui;
 mod updater;
 mod video;
@@ -64,6 +66,8 @@ fn main() -> eframe::Result {
             .with_inner_size([960.0, 600.0])
             .with_min_inner_size([360.0, 240.0])
             .with_drag_and_drop(true),
+        // remembers the window size and position between runs (MPC-HC: Options → Player)
+        persist_window: args.smoke_test.is_none(),
         ..Default::default()
     };
     eframe::run_native("mormiPlayer", options, Box::new(move |cc| Ok(Box::new(ui::Player::new(cc, args)?))))

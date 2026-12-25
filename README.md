@@ -16,7 +16,7 @@ everything everywhere.
 * Help → Check for Updates downloads, verifies and installs new releases; an optional weekly
   reminder asks before it checks
 
-Status: early (0.1). See [docs/mpc-hc-parity.md](docs/mpc-hc-parity.md) for what is done and
+Status: early (0.2). See [docs/mpc-hc-parity.md](docs/mpc-hc-parity.md) for what is done and
 what is still open, and [docs/architecture.md](docs/architecture.md) for how it is built.
 
 ## Download

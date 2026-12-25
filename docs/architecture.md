@@ -31,7 +31,14 @@ src/video.rs    the video area: mpv renders into an offscreen FBO, blitted into 
 src/mpv.rs      a small libmpv binding, loaded at run time with libloading
 src/updater.rs  Help → Check for Updates (ported from mormiAmp/mormiCommander)
 src/remind.rs   Help → Remind Me to Check Weekly (as mormiView's update_remind.go)
+src/settings.rs settings.json: Recent Files, View toggles, After Playback, volume
+src/folder.rs   previous/next media file in the folder, natural sort order
 ```
+
+What is kept between runs: window size/position (eframe `persist_window`), settings.json, and
+playback positions (mpv watch-later files in `positions/`, only the start time is stored; a file
+played to the end is forgotten). All of it lives in the config folder: `~/Library/Application
+Support/mormiPlayer` on macOS, `%APPDATA%\mormiPlayer` on Windows, `~/.config/mormiPlayer` on Linux.
 
 ### UI: egui through eframe
 

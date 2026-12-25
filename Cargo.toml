@@ -1,13 +1,13 @@
 [package]
 name = "mormiplayer"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "mormiPlayer: an MPC-HC style video player built on libmpv"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/mormitech/mormiPlayer"
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "persistence"] }
 libloading = "0.9"
 rfd = "0.15"
 ureq = "2"

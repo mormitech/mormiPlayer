@@ -1,168 +1,169 @@
 # MPC-HC parity checklist
 
-How far mormiPlayer is from MPC-HC (clsid2/mpc-hc). Source for each MPC-HC item: the main
-menu in `src/mpc-hc/mpc-hc.rc` (`IDR_MAINFRAME`) and the default shortcuts in
-`src/mpc-hc/AppSettings.cpp` (`default_wmcmds`). Shortcuts are MPC-HC's; on macOS, Ctrl is ⌘
-and Alt is ⌥.
+How far mormiPlayer is from MPC-HC (clsid2/mpc-hc). Sources for the MPC-HC side: the main menu
+(`IDR_MAINFRAME`) and option pages (`IDD_PPAGE*`) in `src/mpc-hc/mpc-hc.rc`, the default
+shortcuts in `src/mpc-hc/AppSettings.cpp` (`default_wmcmds`), and the panels and dialogs in
+`src/mpc-hc/*Bar.h`, `*Dlg.h`. Every missing feature has a ticket, labelled
+[`mpc-hc parity`](https://github.com/mormitech/mormiPlayer/issues?q=label%3A%22mpc-hc+parity%22).
 
-Status: ✅ done · 🟡 partial · ⬜ not yet · ➖ not planned (Windows/DirectShow only)
+Shortcuts are MPC-HC's; on macOS Ctrl is ⌘ and Alt is ⌥.
 
-"Verified" means checked on macOS 27 (arm64) with `--smoke-test` and the codec matrix in version
-0.1.0. Other items build and are wired, but were not exercised by hand.
+Status: ✅ done · 🟡 partial · ⬜ not yet · ➖ not planned (DirectShow/Windows-renderer only, #89)
+
+"Verified" means checked on macOS (arm64) with `--smoke-test` (playback, tracks, rendering) and
+the codec matrix, and in CI on Linux (Xvfb + Mesa). The other ✅ items are built and wired to
+mpv but were not exercised by hand.
 
 ## Main window
 
-| MPC-HC | mormiPlayer | Status |
-|---|---|---|
-| Menu bar | egui menu bar, same menus in the same order | ✅ |
-| Video area, letterboxed, black | libmpv render API into the window (verified) | ✅ |
-| Logo / message when nothing is open | text prompt | 🟡 (no logo art yet) |
-| Seek bar: click and drag to seek, time tooltip | keyframe seek while dragging, exact on release | ✅ |
-| Toolbar: Play, Pause, Stop, Prev, Rewind, Forward, Next, Frame Step | drawn shapes | 🟡 (MPC-HC's toolbar images not used yet) |
-| Toolbar volume slider + mute button | ✅ | ✅ |
-| Status bar: state, rate, time / duration | ✅ | ✅ |
-| Info / Statistics panels | — | ⬜ |
-| Playlist panel (Ctrl+7) | mpv playlist exists (dropping several files appends) but no panel | ⬜ |
-| Capture / Navigation / Subresync panels | — | ⬜ |
-| OSD messages (volume, rate, track, delay) | top left of the video | ✅ |
-| Window title "file - player" | ✅ | ✅ |
-| Click on video = play/pause, double-click = full screen | ✅ | ✅ |
-| Mouse wheel = volume | ✅ | ✅ |
-| Right-click context menu (same tree as the menu bar) | — | ⬜ |
-| View presets Minimal / Compact / Normal (1/2/3) | — | ⬜ |
-| Dark theme | egui's dark visuals | 🟡 (MPC-HC's light theme not offered) |
-| Remember window size/position and last file position | — | ⬜ |
+| MPC-HC | mormiPlayer | Status | Ticket |
+|---|---|---|---|
+| Menu bar | egui menu bar, same menus in the same order | ✅ | |
+| Right-click menu with the whole menu tree | Play/Pause, Full Screen, then File … Help | ✅ | #1 |
+| Video area, letterboxed, black | libmpv render API (verified) | ✅ | |
+| Logo when nothing is open | text prompt | 🟡 | #2 |
+| Seek bar: click/drag, time tooltip | keyframe seek while dragging, exact on release | ✅ | |
+| Seek bar preview thumbnail, chapter marks | — | ⬜ | #12 |
+| Toolbar: Play, Pause, Stop, Prev, Rewind, Forward, Next, Frame Step, volume, mute | drawn shapes | 🟡 | #3 (MPC-HC images) |
+| Status bar: state, rate, time / duration | ✅ | ✅ | |
+| Caption & Menu (Ctrl+0) | hides menu bar and title bar; drag the video to move the window | ✅ | #5 |
+| View presets Minimal / Compact / Normal (1/2/3) | — | ⬜ | #4 |
+| Information / Statistics panels (Ctrl+3 / Ctrl+4) | — | ⬜ | #6, #7 |
+| Playlist panel (Ctrl+7) | right panel: double-click plays, Add…, Shuffle, Clear, Save .m3u, context menu Play/Move Up/Move Down/Remove; .m3u/.pls open as playlists (mpv) | 🟡 (no drag reorder, sort, .mpcpl) | #8 |
+| Subresync / Navigation / Capture panels | — | ⬜ | #9, #10, #11 |
+| OSD messages | volume, rate, tracks, delays, A-B, file name (N), time (Ctrl+I) | 🟡 (no OSD font options) | #15 |
+| Window title "file - player" | ✅ | ✅ | |
+| Click = play/pause, double-click = full screen | ✅ | ✅ | |
+| Wheel = volume, Ctrl+wheel = large jump | one step per notch | ✅ | |
+| Auto-hide pointer | in full screen after 2 s | 🟡 (not windowed) | #16 |
+| Remember window size and position | eframe `persist_window` | ✅ | #14 |
+| Modern/light theme | egui dark visuals | 🟡 | #13 |
+| Boss key (B) | pauses and minimizes | ✅ | #48 |
+| Snap, title bar options, tray icon, single instance, cover art | — | ⬜ | #17, #18, #19, #77 |
 
 ## File
 
-| MPC-HC | Shortcut | mormiPlayer | Status |
-|---|---|---|---|
-| Quick Open / Open File/URL… | Ctrl+Q / Ctrl+O | native file dialog (rfd), Ctrl+O | 🟡 (no URL entry, no Quick Open) |
-| Open from the command line | — | `mormiplayer FILE` (verified) | ✅ |
-| Drag and drop onto the window | — | video opens; dropped subtitle files are added | ✅ |
-| Open with / double-click in Finder (macOS) | — | Info.plist declares video types, but the Apple open-file event is not handled | ⬜ |
-| Open DVD/BD…, Open Device…, Open Directory…, Open Disc | | menu item disabled for DVD/BD | ⬜ |
-| Recent Files | | disabled item | ⬜ |
-| Close | Ctrl+C | ✅ | ✅ |
-| Save a Copy… / Save Thumbnails… | | — | ⬜ |
-| Save Image… | Alt+I | menu: saves a video screenshot to the Desktop | 🟡 (no shortcut, no file dialog) |
-| Subtitles → Load Subtitles… | Ctrl+L | ✅ | ✅ |
-| Subtitles → Save / Download Subtitles… | Ctrl+S / D | — | ⬜ |
-| Properties | Shift+F10 | file, format, codecs, hwdec, tracks | 🟡 (dialog, no tabs/MediaInfo) |
-| Open File Location | Ctrl+Shift+F10 | — | ⬜ |
-| Exit | Alt+X | ✅ | ✅ |
+| MPC-HC | Shortcut | mormiPlayer | Status | Ticket |
+|---|---|---|---|---|
+| Quick Open File | Ctrl+Q | file dialog | ✅ | #23 |
+| Open File/URL… | Ctrl+O | file dialog (rfd) | 🟡 (no URL, no dub file) | #22 |
+| Command line `mormiplayer FILE` | | verified | ✅ | |
+| Command line switches (/fullscreen, /start…) | | `--smoke-test`, `--screenshot`, `--version`, `--help` only | ⬜ | #69 |
+| Drag and drop | | video opens, extra files queue, subtitle files are added | ✅ | |
+| Open with / double-click in Finder | | Info.plist types; open-documents event not handled | ⬜ | #34 |
+| Open Directory, Open DVD/BD, Open Disc, Open Device | | — | ⬜ | #24, #25, #11 |
+| Recent Files | | last 20, Clear Recent Files; kept in settings.json | 🟡 (no history dialog) | #20 |
+| Remember position per file (resume) | | mpv watch-later files in the config folder; forgotten once played to the end | ✅ | #21 |
+| Close | Ctrl+C | ✅ | ✅ | |
+| Reopen | Ctrl+E | ✅ | 🟡 (no Move to Recycle Bin) | #26 |
+| Save a Copy… / Save Thumbnails… | | — | ⬜ | #27, #29 |
+| Save Image… / Auto (F5) | Alt+I / F5 | save dialog (PNG/JPEG, named file_hh.mm.ss) / to the Desktop | ✅ | #28 |
+| Load Subtitles… | Ctrl+L | ✅ | ✅ | |
+| Save / Download Subtitles… | Ctrl+S / D | — | ⬜ | #30, #31 |
+| Properties | Shift+F10 | file, format, codecs, hwdec, tracks | 🟡 (no tabs/MediaInfo) | #32 |
+| Open File Location | Ctrl+Shift+F10 | Finder / Explorer / file manager | ✅ | #33 |
+| Exit | Alt+X | ✅ | ✅ | |
+| File associations (Options → Formats) | | — | ⬜ | #35 |
 
 ## View
 
-| MPC-HC | Shortcut | mormiPlayer | Status |
-|---|---|---|---|
-| Caption & Menu | Ctrl+0 | — | ⬜ |
-| Seek Bar / Controls / Status | Ctrl+1 / Ctrl+2 / Ctrl+5 | checkboxes + shortcuts | ✅ |
-| Full Screen | Alt+Enter, F11, double-click | ✅ (bars come back near the edges) | ✅ |
-| Zoom 50% / 100% / 200% | Alt+1 / Alt+2 / Alt+3 | resizes the window to the video | ✅ |
-| Zoom 25%, Auto Fit | Alt+\` / Alt+4 | — | ⬜ |
-| Renderer settings (EVR/madVR, VSync, color management) | | mpv defaults | ➖ (mpv's own options later) |
-| Video Frame → Aspect Ratio presets | | Default, 4:3, 5:4, 16:9, 2.35:1, 1.85:1 | ✅ |
-| Video Frame → Half/Normal/Double/Stretch/Touch from inside/outside | | — | ⬜ |
-| Pan & Scan (move, size, rotate, flip, mirror) | numpad | Rotate Clockwise + Reset only | 🟡 |
-| On Top: Always | Ctrl+A | ✅ | ✅ |
-| On Top: While Playing (Video) | | — | ⬜ |
-| Options… | O | — | ⬜ |
+| MPC-HC | Shortcut | mormiPlayer | Status | Ticket |
+|---|---|---|---|---|
+| Seek Bar / Controls / Status / Playlist | Ctrl+1 / 2 / 5 / 7 | toggles, remembered | ✅ | |
+| Full Screen | Alt+Enter, F11, double-click | bars come back near the edges | ✅ | |
+| Full screen options (monitor, launch in FS, exit at end, display mode) | | — | ⬜ | #42, #43 |
+| Zoom 25% / 50% / 100% / 200% | Alt+\` / 1 / 2 / 3 | resizes the window to the video | ✅ | #36 |
+| Auto Fit / Auto Fit larger only | Alt+4 / Alt+5 | fits 75% of the screen | ✅ | #36 |
+| Zoom Window + / − | | — | ⬜ | #36 |
+| Video Frame: Normal / Stretch / Touch from Inside / Outside | | `keepaspect`, `panscan` | 🟡 (no Half/Double/Zoom 1-2) | #37 |
+| Aspect Ratio presets | | Default, 4:3, 5:4, 16:9, 2.35:1, 1.85:1 | ✅ | #39 (next-preset key) |
+| Pan & Scan | numpad | Rotate Clockwise + Reset | 🟡 | #38 |
+| On Top: Default / Always / While Playing / While Playing Video | Ctrl+A | ✅ | ✅ | #40 |
+| Renderer settings, color management, VSync, stats (Ctrl+J) | | mpv defaults | ⬜ | #44 |
+| Options… | O | — | ⬜ | #41 |
 
 ## Play
 
-| MPC-HC | Shortcut | mormiPlayer | Status |
-|---|---|---|---|
-| Play/Pause | Space | ✅ (verified playing) | ✅ |
-| Stop (rewind and pause) | . | ✅ | ✅ |
-| Frame Step / Frame Step Back | Ctrl+Right / Ctrl+Left | mpv frame-step / frame-back-step | ✅ |
-| Seek ±5 s | Right / Left | exact seek | ✅ |
-| Keyframe seek | Shift+Right / Shift+Left | ✅ | ✅ |
-| Large jumps | Ctrl+wheel | — | ⬜ |
-| Jump to start | Home | ✅ | ✅ |
-| Repeat → File | | ✅ (`loop-file`) | ✅ |
-| Repeat → Playlist / Forever | | — | ⬜ |
-| A-B repeat (Mark A / Mark B) | [ / ] | `[` toggles mpv's A-B loop points | 🟡 |
-| Playback Rate presets, Decrease / Increase / Reset | Ctrl+Down / Ctrl+Up / Ctrl+R | 0.25×–4× | ✅ |
-| Filters, Shaders, Color controls | | — | ⬜ (mpv `vf`/glsl-shaders/`brightness` later) |
-| Audio Track menu | | radio list from mpv's track-list (verified 2 tracks) | ✅ |
-| Next / previous audio track | A / Shift+A | ✅ | ✅ |
-| Subtitle Track menu (with Off) | | ✅ | ✅ |
-| Next / previous subtitle, on/off | S / Shift+S, W | ✅ | ✅ |
-| Secondary Subtitle Track | | — | ⬜ (mpv `secondary-sid`) |
-| Video Track menu | | ✅ | ✅ |
-| Volume Up / Down / Mute | Up / Down / Ctrl+M | ✅ | ✅ |
-| Volume boost, normalize | | — | ⬜ |
-| Audio delay | + / − | ±10 ms | ✅ |
-| After Playback: Do nothing, Exit | | ✅ | ✅ |
-| After Playback: Play next file in folder, shut down, sleep, lock… | | — | ⬜ |
+| MPC-HC | Shortcut | mormiPlayer | Status | Ticket |
+|---|---|---|---|---|
+| Play/Pause | Space | verified | ✅ | |
+| Stop (rewind and pause) | . | ✅ | ✅ | |
+| Frame Step / Back | Ctrl+Right / Ctrl+Left | ✅ | ✅ | |
+| Seek ±5 s, keyframe seek, jump to start | Left/Right, Shift+Left/Right, Home | ✅ | ✅ | |
+| Configurable jump distances, small jumps | | — | ⬜ | #49 |
+| Repeat Forever, File / Playlist | | `loop-file` / `loop-playlist` | ✅ | #50 |
+| A-B Mark A / Mark B / Reset | [ / ] | ✅ | ✅ | #50 |
+| Playback Rate presets, Decrease / Increase / Reset | Ctrl+Down / Up / R | 0.25×–4× | ✅ | |
+| Rate fps presets, 6×/8× | | — | ⬜ | #51 |
+| Filters, Shaders, Color controls | | — | ⬜ | #47, #46, #45 |
+| Audio Track menu, A / Shift+A | | verified (2 tracks) | ✅ | |
+| Subtitle Track menu, S / Shift+S, W | | ✅ | ✅ | |
+| Secondary Subtitle Track | | `secondary-sid` | ✅ | #52 |
+| Video Track menu | | ✅ | ✅ | |
+| Volume Up / Down / Mute | Up / Down / Ctrl+M | volume remembered | ✅ | |
+| Volume step, balance, boost, normalize | | — | ⬜ | #53 |
+| Audio delay | + / − | ±10 ms | ✅ | |
+| Audio switcher, audio device / exclusive mode | | — | ⬜ | #54, #55 |
+| After Playback: Do Nothing / Play Next File in the Folder / Exit | | remembered | 🟡 (no monitor off, sleep, shut down…) | #56 |
+| Playback options (auto-play, loop count, languages) | | — | ⬜ | #57 |
 
 ## Subtitles
 
-| MPC-HC | mormiPlayer | Status |
-|---|---|---|
-| Internal tracks (MKV/MP4 embedded SRT, ASS, PGS, VobSub) | listed and selectable; libass renders ASS styles (verified embedded SRT) | ✅ |
-| External file via Load Subtitles / drag and drop | `sub-add` | ✅ |
-| Auto-load external files next to the video and in `subtitles`, `subs` | `sub-auto=fuzzy`, `sub-file-paths` (verified `clip.hu.srt` auto-loaded) | ✅ |
-| Encoding detection / default code page | `sub-codepage=auto` (verified UTF-8 Hungarian text) | 🟡 (no code page picker) |
-| Subtitle delay F1 / F2, 500 ms step | ✅ | ✅ |
-| Subtitle position / font size (Ctrl+Shift+± / Ctrl+±) | — | ⬜ |
-| Default style / override all styles | "Override All Styles" toggle (`sub-ass-override=force`) | 🟡 (no style editor) |
-| Language preference order for subtitles and audio | — | ⬜ (mpv `slang`/`alang`) |
-| Prefer forced/default subtitles | mpv's default track choice | 🟡 |
-| Subresync panel, Download Subtitles | — | ⬜ |
+| MPC-HC | mormiPlayer | Status | Ticket |
+|---|---|---|---|
+| Internal tracks (SRT, ASS, PGS, VobSub) | libass renders ASS styles (verified embedded SRT) | ✅ | |
+| External file via Load / drag and drop | `sub-add` | ✅ | |
+| Auto-load next to the video and in `subtitles`, `subs` | `sub-auto=fuzzy` (verified) | ✅ | |
+| Encoding detection | `sub-codepage=auto` (verified UTF-8 Hungarian) | 🟡 (no code page picker) | #60 |
+| Delay F1 / F2 (500 ms) | ✅ | ✅ | |
+| Position Ctrl+Shift+± / size Ctrl+± | `sub-pos` / `sub-scale` | ✅ | #58 |
+| Previous / next line Y / U, resync shift Alt+PgUp/PgDn | `sub-seek` / `sub-step` | ✅ | #61 |
+| Override all styles | `sub-ass-override=force` | 🟡 | #59 (style editor) |
+| Languages in order, prefer forced/default/external, autoload paths | mpv defaults | ⬜ | #60 |
+| Subresync, Save, Download, auto-copy to clipboard | — | ⬜ | #9, #30, #31, #62 |
 
 ## Navigate
 
-| MPC-HC | Shortcut | mormiPlayer | Status |
-|---|---|---|---|
-| Previous / Next (chapter) | PgUp / PgDn | ✅ | ✅ |
-| Previous / Next file | Ctrl+PgUp / Ctrl+PgDn | — | ⬜ |
-| Go To… | Ctrl+G | disabled item | ⬜ |
-| DVD menus (Title, Root, Subtitle, Audio, Angle, Chapter) | Alt+T, Alt+R… | — | ⬜ |
+| MPC-HC | Shortcut | mormiPlayer | Status | Ticket |
+|---|---|---|---|---|
+| Previous / Next | PgUp / PgDn | chapter, or playlist entry when there are no chapters | ✅ | |
+| Previous / Next File | Ctrl+PgUp / Ctrl+PgDn | playlist, else the folder in natural order | ✅ | #63 |
+| Go To… (time or frame) | Ctrl+G | dialog | ✅ | #64 |
+| Chapters list | | Navigate → Chapters | ✅ | #65 |
+| DVD menus, tuner scan | Alt+T, Alt+R… | — | ⬜ | #66, #67 |
 
 ## Favorites
 
-| MPC-HC | mormiPlayer | Status |
-|---|---|---|
-| Add to Favorites (Shift+Q), Organize Favorites | disabled items | ⬜ |
+| MPC-HC | mormiPlayer | Status | Ticket |
+|---|---|---|---|
+| Add (Shift+Q), Organize, play | disabled items | ⬜ | #68 |
 
-## Help
+## Options and Help
 
-| MPC-HC | mormiPlayer | Status |
-|---|---|---|
-| Home Page | opens the GitHub repo | ✅ |
-| Check for Updates | download, SHA-256 verify, install (as mormiAmp/mormiCommander) | 🟡 (no release published yet, so not run end to end) |
-| — | Remind Me to Check Weekly (as mormiView/mormiCommander) | ✅ |
-| Command Line Switches | `--help` | 🟡 |
-| About | version, libmpv version | ✅ |
+| MPC-HC | mormiPlayer | Status | Ticket |
+|---|---|---|---|
+| Options dialog and persistent settings | settings.json for what exists | ⬜ | #41 |
+| Keys, Mouse, Web interface, Advanced | — | ⬜ | #70, #71, #72, #73 |
+| Home Page, About | ✅ | ✅ | |
+| Check for Updates (download, SHA-256, install) | as mormiAmp/mormiCommander | 🟡 (no release yet to test end to end) | #74 |
+| Remind Me to Check Weekly | as mormiView/mormiCommander | ✅ | |
+| Command Line Switches | `--help` | 🟡 | #75 |
+| Translations | — | ⬜ | #76 |
 
-## Formats (via FFmpeg in libmpv), verified on macOS with `scripts/codec-matrix.sh`
+## Formats (FFmpeg in libmpv), verified on macOS with `scripts/codec-matrix.sh`
 
-| Codec / container | Status |
-|---|---|
-| H.264 / MP4 | ✅ (VideoToolbox) |
-| HEVC / MKV | ✅ |
-| MPEG-4 ASP (DivX/Xvid) / AVI | ✅ |
-| MPEG-2 / TS, MPEG-1 / MPG | ✅ |
-| H.263 / 3GP | ✅ |
-| VP8 / WebM, VP9 / WebM | ✅ |
-| AV1 / MKV | ✅ |
-| FLV1 / FLV | ✅ |
-| ProRes / MOV | ✅ |
-| Theora / OGG | 🟡 decoder is in FFmpeg; not tested (the local ffmpeg cannot encode a sample) |
+H.264/MP4 (VideoToolbox), HEVC/MKV, MPEG-4 ASP (DivX/Xvid)/AVI, MPEG-2/TS, MPEG-1/MPG,
+H.263/3GP, VP8/WebM, VP9/WebM, AV1/MKV, FLV1/FLV, ProRes/MOV: ✅.
+Theora/OGG: decoder present, untested (#88).
 
 ## Packaging and platforms
 
-| Item | Status |
-|---|---|
-| macOS arm64 .app with libmpv + FFmpeg bundled (no Homebrew loaded at run time, verified) | ✅ |
-| macOS x86_64 / universal build | ⬜ |
-| macOS signing + notarization | ⬜ (ad-hoc signed; Gatekeeper will warn) |
-| Windows x64 zip with libmpv-2.dll next to the exe | 🟡 CI only, not run on a Windows machine yet |
-| Windows installer (Inno Setup, as mormiAmp) | ⬜ |
-| Linux x64 tar.gz with bundled `lib/` | 🟡 CI only, needs glibc ≥ 2.39 (Ubuntu 24.04 build) |
-| Linux AppImage | ⬜ |
-| App icon | ⬜ |
-| MPC-HC resources (toolbar images, strings, translations) | ⬜ |
-| Smoke test in CI | 🟡 informational (no GPU on runners) |
+| Item | Status | Ticket |
+|---|---|---|
+| macOS arm64 .app with libmpv + FFmpeg bundled (no Homebrew loaded, verified) | ✅ | |
+| Linux x64 tar.gz with bundled `lib/` (smoke test passes in CI under Xvfb + Mesa) | ✅ (needs glibc ≥ 2.39) | #85 (AppImage) |
+| Windows x64 zip with libmpv-2.dll (builds and packages in CI, not run) | 🟡 | #84, #83 |
+| macOS Intel/universal, notarization | ⬜ | #81, #82 |
+| App icon, native macOS menu bar | ⬜ | #86, #87 |
+| Media keys / Now Playing, keep the display awake | ⬜ | #79, #80 |
+| DirectShow filters, EVR/madVR renderers, Logitech LCD… | ➖ | #89 |
