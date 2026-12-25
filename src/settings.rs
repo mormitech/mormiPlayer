@@ -24,6 +24,14 @@ pub struct Settings {
     pub remaining_time: bool,
     /// status bar shows milliseconds (MPC-BE)
     pub show_ms: bool,
+    /// web video through yt-dlp: the tallest video to ask for, 0 = best
+    pub web_height: u32,
+    /// hide the pointer over the video while playing, in a window too (MPC-BE)
+    pub hide_pointer: bool,
+    /// copy each subtitle line to the clipboard (MPC-HC "auto-copy subtitles")
+    pub sub_to_clipboard: bool,
+    /// even out loud and quiet parts (mpv dynaudnorm)
+    pub normalize: bool,
 }
 
 impl Default for Settings {
@@ -38,6 +46,10 @@ impl Default for Settings {
             volume: 100.0,
             remaining_time: false,
             show_ms: false,
+            web_height: 1080,
+            hide_pointer: true,
+            sub_to_clipboard: false,
+            normalize: false,
         }
     }
 }
@@ -63,6 +75,10 @@ impl Settings {
             volume: v["volume"].as_f64().unwrap_or(d.volume).clamp(0.0, 100.0),
             remaining_time: b("remaining_time", d.remaining_time),
             show_ms: b("show_ms", d.show_ms),
+            web_height: v["web_height"].as_u64().map(|h| h.min(4320) as u32).unwrap_or(d.web_height),
+            hide_pointer: b("hide_pointer", d.hide_pointer),
+            sub_to_clipboard: b("sub_to_clipboard", d.sub_to_clipboard),
+            normalize: b("normalize", d.normalize),
         }
     }
 
@@ -77,6 +93,10 @@ impl Settings {
             "volume": self.volume,
             "remaining_time": self.remaining_time,
             "show_ms": self.show_ms,
+            "web_height": self.web_height,
+            "hide_pointer": self.hide_pointer,
+            "sub_to_clipboard": self.sub_to_clipboard,
+            "normalize": self.normalize,
         })
     }
 

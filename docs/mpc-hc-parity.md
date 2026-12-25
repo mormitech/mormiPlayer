@@ -35,7 +35,7 @@ mpv but were not exercised by hand.
 | Window title "file - player" | ✅ | ✅ | |
 | Click = play/pause, double-click = full screen | ✅ | ✅ | |
 | Wheel = volume, Ctrl+wheel = large jump | one step per notch | ✅ | |
-| Auto-hide pointer | in full screen after 2 s | 🟡 (not windowed) | #16 |
+| Auto-hide pointer | after 2 s while playing, in full screen and (View → Hide Pointer While Playing) in a window | ✅ | #16 |
 | Remember window size and position | eframe `persist_window` | ✅ | #14 |
 | Modern/light theme | egui dark visuals | 🟡 | #13 |
 | Boss key (B) | pauses and minimizes | ✅ | #48 |
@@ -46,16 +46,17 @@ mpv but were not exercised by hand.
 | MPC-HC | Shortcut | mormiPlayer | Status | Ticket |
 |---|---|---|---|---|
 | Quick Open File | Ctrl+Q | file dialog | ✅ | #23 |
-| Open File/URL… | Ctrl+O | file dialog (rfd) | 🟡 (no URL, no dub file) | #22 |
+| Open File/URL… | Ctrl+O | Open dialog: file or URL (prefilled from the clipboard), Browse…, dub audio file | ✅ | #22 |
 | Command line `mormiplayer FILE` | | verified | ✅ | |
 | Command line switches (/fullscreen, /start…) | | `--smoke-test`, `--screenshot`, `--version`, `--help` only | ⬜ | #69 |
 | Drag and drop | | video opens, extra files queue, subtitle files are added | ✅ | |
 | Open with / double-click in Finder | | Info.plist types; open-documents event not handled | ⬜ | #34 |
-| Open Directory, Open DVD/BD, Open Disc, Open Device | | — | ⬜ | #24, #25, #11 |
+| Open Directory | | the folder's media files, natural order, as the playlist | ✅ | #24 |
+| Open DVD/BD, Open Disc, Open Device | | — | ⬜ | #25, #11 |
 | Recent Files | | last 20, Clear Recent Files; kept in settings.json | 🟡 (no history dialog) | #20 |
 | Remember position per file (resume) | | mpv watch-later files in the config folder; forgotten once played to the end | ✅ | #21 |
 | Close | Ctrl+C | ✅ | ✅ | |
-| Reopen | Ctrl+E | ✅ | 🟡 (no Move to Recycle Bin) | #26 |
+| Reopen; Move to Recycle Bin | Ctrl+E; Del (⌘⌫ on macOS) | Move to Trash asks first, then plays the next file | ✅ | #26 |
 | Save a Copy… / Save Thumbnails… | | — | ⬜ | #27, #29 |
 | Save Image… / Auto (F5) | Alt+I / F5 | save dialog (PNG/JPEG, named file_hh.mm.ss) / to the Desktop | ✅ | #28 |
 | Load Subtitles… | Ctrl+L | ✅ | ✅ | |
@@ -76,7 +77,7 @@ mpv but were not exercised by hand.
 | Auto Fit / Auto Fit larger only | Alt+4 / Alt+5 | fits 75% of the screen | ✅ | #36 |
 | Zoom Window + / − | | — | ⬜ | #36 |
 | Video Frame: Normal / Stretch / Touch from Inside / Outside | | `keepaspect`, `panscan` | 🟡 (no Half/Double/Zoom 1-2) | #37 |
-| Aspect Ratio presets | | Default, 4:3, 5:4, 16:9, 2.35:1, 1.85:1 | ✅ | #39 (next-preset key) |
+| Aspect Ratio presets, Next Preset | | Default, 4:3, 5:4, 16:9, 2.35:1, 1.85:1 | ✅ | #39 |
 | Pan & Scan | numpad | Rotate Clockwise + Reset | 🟡 | #38 |
 | On Top: Default / Always / While Playing / While Playing Video | Ctrl+A | ✅ | ✅ | #40 |
 | Renderer settings, color management, VSync, stats (Ctrl+J) | | mpv defaults | ⬜ | #44 |
@@ -94,14 +95,14 @@ mpv but were not exercised by hand.
 | Repeat Forever, File / Playlist | | `loop-file` / `loop-playlist` | ✅ | #50 |
 | A-B Mark A / Mark B / Reset | [ / ] | ✅ | ✅ | #50 |
 | Playback Rate presets, Decrease / Increase / Reset | Ctrl+Down / Up / R | 0.25×–4× | ✅ | |
-| Rate fps presets, 6×/8× | | — | ⬜ | #51 |
+| Rate fps presets, 6×/8× | | Play at 23.976 … 60 fps (from the source fps), 6× and 8× | 🟡 (no rate-step option) | #51 |
 | Filters, Shaders, Color controls | | — | ⬜ | #47, #46, #45 |
 | Audio Track menu, A / Shift+A | | verified (2 tracks) | ✅ | |
 | Subtitle Track menu, S / Shift+S, W | | ✅ | ✅ | |
 | Secondary Subtitle Track | | `secondary-sid` | ✅ | #52 |
 | Video Track menu | | ✅ | ✅ | |
 | Volume Up / Down / Mute | Up / Down / Ctrl+M | volume remembered | ✅ | |
-| Volume step, balance, boost, normalize | | — | ⬜ | #53 |
+| Volume step, balance, boost, normalize | | Normalize (dynaudnorm, remembered), Boost to 150% | 🟡 (no step/balance/regain) | #53 |
 | Audio delay | + / − | ±10 ms | ✅ | |
 | Audio switcher, audio device / exclusive mode | | — | ⬜ | #54, #55 |
 | After Playback: Do Nothing / Play Next File in the Folder / Exit | | remembered | 🟡 (no monitor off, sleep, shut down…) | #56 |
@@ -120,7 +121,8 @@ mpv but were not exercised by hand.
 | Previous / next line Y / U, resync shift Alt+PgUp/PgDn | `sub-seek` / `sub-step` | ✅ | #61 |
 | Override all styles | `sub-ass-override=force` | 🟡 | #59 (style editor) |
 | Languages in order, prefer forced/default/external, autoload paths | mpv defaults | ⬜ | #60 |
-| Subresync, Save, Download, auto-copy to clipboard | — | ⬜ | #9, #30, #31, #62 |
+| Subresync, Save, Download | — | ⬜ | #9, #30, #31 |
+| Auto-copy subtitle lines to the clipboard | Subtitle Track → Copy Lines to Clipboard | ✅ | #62 |
 
 ## Navigate
 
@@ -165,7 +167,8 @@ Theora/OGG: decoder present, untested (#88).
 | Windows x64 zip with libmpv-2.dll (builds and packages in CI, not run) | 🟡 | #84, #83 |
 | macOS Intel/universal, notarization | ⬜ | #81, #82 |
 | App icon, native macOS menu bar | ⬜ | #86, #87 |
-| Media keys / Now Playing, keep the display awake | ⬜ | #79, #80 |
+| Media keys / Now Playing | ⬜ | #79 |
+| Keep the display awake while a video plays (keepawake: IOKit, SetThreadExecutionState, D-Bus inhibit) | ✅ | #80 |
 | DirectShow filters, EVR/madVR renderers, Logitech LCD… | ➖ | #89 |
 
 ## MPC-BE additions
@@ -178,7 +181,7 @@ with MPC-HC's. These features exist only in MPC-BE and are labelled
 
 | MPC-BE | Status | Ticket |
 |---|---|---|
-| YouTube / web video through yt-dlp, with format, fps, HDR and audio-language preferences | ⬜ | #91 |
+| YouTube / web video through yt-dlp (found on PATH, Homebrew, ~/.local/bin or next to the player), height limit in the Open dialog (verified: YouTube 1080p) | 🟡 (yt-dlp not bundled; no fps/HDR/language preferences) | #91 |
 | History window: search, Enter plays, remove, copy paths | ⬜ | #92 |
 | Multiple playlists in tabs, folder (Explorer) playlist | ⬜ | #93 |
 | Playlist sort, randomize/restore, remove missing, clipboard, search bar, dock position | ⬜ | #94 |
@@ -192,6 +195,6 @@ with MPC-HC's. These features exist only in MPC-BE and are labelled
 | Subtitle Forced Only, Reload, auto-reload when the file changes, .lrc lyrics | 🟡 (no shift up/down, Save Subtitle) | #102 |
 | Move to primary screen, toggle drag-by-video | ⬜ | #103 |
 | HDR / Dolby Vision output, tone mapping | ⬜ | #104 |
-| Next/previous video stream | ⬜ | #105 |
+| Next/previous video stream (Video Track menu) | ✅ | #105 |
 | Portable settings | ⬜ | #106 |
 | Seek preview, dark theme options, extra After Playback actions, media controls, subtitle preferences | ⬜ | notes on #12, #13, #56, #79, #60 |

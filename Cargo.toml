@@ -1,6 +1,6 @@
 [package]
 name = "mormiplayer"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 description = "mormiPlayer: an MPC-HC style video player built on libmpv"
 license = "GPL-3.0-or-later"
@@ -15,6 +15,8 @@ serde_json = "1"
 sha2 = "0.10"
 png = "0.17"
 arboard = "3"
+keepawake = "0.6"
+trash = "5"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [profile.release]

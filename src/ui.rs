@@ -36,7 +36,10 @@ const JUMP_SMALL: f64 = 1.0; // MPC-BE's default small jump
 const JUMP_LARGE: f64 = 20.0; // MPC-BE's default large jump
 const SUB_DELAY_STEP: f64 = 0.5; // MPC-HC's default subtitle delay step, 500 ms (F1/F2)
 const AUDIO_DELAY_STEP: f64 = 0.01;
-const RATES: &[f64] = &[0.25, 0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0];
+const NORMALIZE: &str = "@norm:lavfi=[dynaudnorm]";
+const RATES: &[f64] = &[0.25, 0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0, 6.0, 8.0];
+const WEB_HEIGHTS: &[(u32, &str)] = &[(0, "Best"), (2160, "2160p"), (1440, "1440p"), (1080, "1080p"), (720, "720p"), (480, "480p")];
+const ASPECTS: &[(&str, &str)] = &[("Default (DAR)", "no"), ("4:3", "4:3"), ("5:4", "5:4"), ("16:9", "16:9"), ("2.35:1", "2.35:1"), ("1.85:1", "1.85:1")];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
@@ -44,6 +47,14 @@ enum Act {
     CheckNow,
     InstallUpdate,
     OpenReleasePage,
+    Trash,
+}
+
+/// MPC-HC's Open dialog (Ctrl+O): a file or URL, and an optional dub (audio) file.
+struct OpenDlg {
+    target: String,
+    dub: String,
+    focus: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -151,6 +162,11 @@ pub struct Player {
     /// external subtitle files and their modification time, for auto-reload (MPC-BE)
     sub_files: Vec<(i64, String, Option<SystemTime>)>,
     sub_checked: Instant,
+    open_dlg: Option<OpenDlg>,
+    ytdl: Option<PathBuf>,
+    last_sub_text: String,
+    awake: Option<keepawake::KeepAwake>,
+    trash_target: Option<PathBuf>,
 }
 
 impl Player {
@@ -175,6 +191,10 @@ impl Player {
         // playback positions are kept by mpv's watch-later files (MPC-HC: remember file position)
         let watch_dir = remind::config_dir().map(|d| d.join("positions").to_string_lossy().into_owned()).unwrap_or_default();
         let volume = format!("{}", settings.volume);
+        // web pages (YouTube and the rest) open through yt-dlp when it is installed (MPC-BE)
+        let ytdl_path = find_ytdl().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let ytdl_opts = format!("ytdl_hook-ytdl_path={ytdl_path}");
+        let ytdl_format = ytdl_format(settings.web_height);
         let opts: Vec<(&str, &str)> = vec![
             ("watch-later-dir", &watch_dir),
             ("watch-later-options", "start"),
@@ -190,7 +210,9 @@ impl Player {
             ("config", "no"),
             ("terminal", if smoke { "yes" } else { "no" }),
             ("msg-level", "all=warn"),
-            ("ytdl", "no"),
+            ("ytdl", if ytdl_path.is_empty() { "no" } else { "yes" }),
+            ("script-opts", &ytdl_opts),
+            ("ytdl-format", &ytdl_format),
             // subtitles: auto-load external files next to the video and in MPC-HC's default
             // sub folders (".;.\subtitles;.\subs"), detect the encoding
             ("sub-auto", "fuzzy"),
@@ -240,7 +262,15 @@ impl Player {
             last_title: String::new(),
             sub_files: Vec::new(),
             sub_checked: Instant::now(),
+            open_dlg: None,
+            ytdl: find_ytdl(),
+            last_sub_text: String::new(),
+            awake: None,
+            trash_target: None,
         };
+        if p.set.normalize {
+            p.cmd(&["af", "add", NORMALIZE]);
+        }
         p.pending_open = args.file;
         Ok(p)
     }
@@ -416,6 +446,236 @@ impl Player {
         }
     }
 
+    /// Opens a URL (or a path typed in the Open dialog).
+    fn open_target(&mut self, target: &str, dub: &str) {
+        let t = target.trim().trim_matches('"');
+        if t.is_empty() {
+            return;
+        }
+        let dub = dub.trim().trim_matches('"');
+        if !dub.is_empty() {
+            // a per-file option, so the dub belongs to this file only; %len% quotes the path
+            self.error = None;
+            self.save_position();
+            let opt = format!("audio-file=%{}%{dub}", dub.len());
+            self.cmd(&["loadfile", t, "replace", "-1", &opt]);
+            self.mpv.set_flag("pause", false);
+            self.st.path = (!t.contains("://")).then(|| PathBuf::from(t));
+            if self.smoke.is_none() {
+                self.set.add_recent(t);
+            }
+            return;
+        }
+        if !t.contains("://") {
+            self.open(Path::new(t));
+        } else {
+            if !self.video.lock().unwrap().is_ready() {
+                return;
+            }
+            self.error = None;
+            self.save_position();
+            if self.ytdl.is_none() && is_web_page(t) {
+                self.set_osd("Install yt-dlp to play web pages (YouTube and others)");
+            }
+            self.cmd(&["loadfile", t, "replace"]);
+            self.mpv.set_flag("pause", false);
+            self.st.path = None;
+            if self.smoke.is_none() {
+                self.set.add_recent(t);
+            }
+        }
+    }
+
+    fn open_url_dialog(&mut self) {
+        let clip = arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default();
+        let clip = clip.trim();
+        let target = if clip.starts_with("http://") || clip.starts_with("https://") { clip.lines().next().unwrap_or("").to_string() } else { String::new() };
+        self.open_dlg = Some(OpenDlg { target, dub: String::new(), focus: true });
+    }
+
+    fn draw_open(&mut self, ctx: &egui::Context) {
+        let Some(d) = &mut self.open_dlg else { return };
+        let mut ok = false;
+        let mut close = false;
+        let mut browse = 0;
+        let mut height = self.set.web_height;
+        let has_ytdl = self.ytdl.is_some();
+        let resp = egui::Modal::new(egui::Id::unique("open")).show(ctx, |ui| {
+            ui.set_min_width(460.0);
+            ui.heading("Open");
+            ui.add_space(6.0);
+            egui::Grid::new(egui::Id::unique("open-grid")).num_columns(3).show(ui, |ui| {
+                ui.label("Open:");
+                let t = ui.add(egui::TextEdit::singleline(&mut d.target).desired_width(320.0).hint_text("file or URL"));
+                if d.focus {
+                    t.request_focus();
+                    d.focus = false;
+                }
+                if t.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    ok = true;
+                }
+                if ui.button("Browse…").clicked() {
+                    browse = 1;
+                }
+                ui.end_row();
+                ui.label("Dub:");
+                ui.add(egui::TextEdit::singleline(&mut d.dub).desired_width(320.0).hint_text("optional audio file"));
+                if ui.button("Browse…").clicked() {
+                    browse = 2;
+                }
+                ui.end_row();
+                ui.label("Web video:");
+                egui::ComboBox::from_id_salt("web-height")
+                    .selected_text(WEB_HEIGHTS.iter().find(|(h, _)| *h == height).map_or("Best", |(_, l)| *l))
+                    .show_ui(ui, |ui| {
+                        for (h, l) in WEB_HEIGHTS {
+                            ui.selectable_value(&mut height, *h, *l);
+                        }
+                    });
+                ui.end_row();
+            });
+            if !has_ytdl {
+                ui.weak("YouTube and other web pages need yt-dlp (not found). Direct media URLs work without it.");
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button("OK").clicked() {
+                    ok = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+        if resp.should_close() {
+            close = true;
+        }
+        if browse == 1 {
+            if let Some(f) = rfd::FileDialog::new().add_filter("Media files", VIDEO_EXTS).add_filter("All files", &["*"]).pick_file() {
+                d.target = f.to_string_lossy().into_owned();
+            }
+        } else if browse == 2 {
+            if let Some(f) = rfd::FileDialog::new().add_filter("Audio", AUDIO_EXTS).add_filter("All files", &["*"]).pick_file() {
+                d.dub = f.to_string_lossy().into_owned();
+            }
+        }
+        if height != self.set.web_height {
+            self.set.web_height = height;
+            self.mpv.set_str("ytdl-format", &ytdl_format(height));
+        }
+        if ok {
+            let (t, dub) = (d.target.clone(), d.dub.clone());
+            self.open_dlg = None;
+            self.open_target(&t, &dub);
+        } else if close {
+            self.open_dlg = None;
+        }
+    }
+
+    /// File → Open Directory: the folder's media files, in natural order, as the playlist.
+    fn open_directory(&mut self) {
+        let Some(dir) = rfd::FileDialog::new().pick_folder() else { return };
+        let files = folder::media_in(&dir);
+        let Some(first) = files.first() else {
+            self.set_osd("No media files in this folder");
+            return;
+        };
+        self.open(first);
+        for f in &files[1..] {
+            let p = f.to_string_lossy().into_owned();
+            self.cmd(&["loadfile", &p, "append"]);
+        }
+        self.set.show_playlist = files.len() > 1 || self.set.show_playlist;
+    }
+
+    /// File → Move to Trash (MPC-HC: Move to Recycle Bin, Del), after asking.
+    fn ask_trash(&mut self) {
+        let Some(p) = self.st.path.clone().filter(|p| p.is_file()) else { return };
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.trash_target = Some(p);
+        let bin = if cfg!(windows) { "Recycle Bin" } else { "Trash" };
+        self.dialog("Move to Trash", format!("Move \"{name}\" to the {bin}?"), &[("Move", Act::Trash), ("Cancel", Act::Close)]);
+    }
+
+    fn trash_now(&mut self) {
+        let Some(p) = self.trash_target.take() else { return };
+        let next = if self.mpv.get_i64("playlist-count").unwrap_or(0) > 1 { None } else { folder::next_in_folder(&p, true) };
+        let multi = self.mpv.get_i64("playlist-count").unwrap_or(0) > 1;
+        self.close_file_keep_list();
+        match trash::delete(&p) {
+            Ok(()) => {
+                self.set_osd("Moved to the Trash");
+                self.set.recent.retain(|r| Path::new(r) != p);
+                if multi {
+                    let _ = self.mpv.command(&["playlist-remove", "current"]);
+                } else if let Some(n) = next {
+                    self.open(&n);
+                }
+            }
+            Err(e) => self.set_osd(format!("Could not move to the Trash: {e}")),
+        }
+    }
+
+    fn close_file_keep_list(&mut self) {
+        self.save_position();
+        self.mpv.set_flag("pause", true);
+        // release the file so it can be moved
+        if self.mpv.get_i64("playlist-count").unwrap_or(0) <= 1 {
+            self.cmd(&["stop"]);
+            self.st.path = None;
+        }
+    }
+
+    /// Next/previous aspect-ratio preset (MPC-HC "Next AR Preset").
+    fn next_aspect(&mut self) {
+        let cur = self.mpv.get_str("video-aspect-override").unwrap_or_else(|| "no".into());
+        let i = ASPECTS.iter().position(|(_, v)| aspect_eq(v, &cur)).map_or(0, |i| (i + 1) % ASPECTS.len());
+        self.mpv.set_str("video-aspect-override", ASPECTS[i].1);
+        self.set_osd(format!("Aspect ratio: {}", ASPECTS[i].0));
+    }
+
+    /// Playback rate so the video runs at `fps` (MPC-HC's 23.976 / 24 / 25 … presets).
+    fn rate_for_fps(&mut self, fps: f64) {
+        let src = self.mpv.get_f64("container-fps").unwrap_or(0.0);
+        if src > 0.0 {
+            self.set_speed(fps / src);
+        }
+    }
+
+    fn toggle_normalize(&mut self) {
+        self.set.normalize = !self.set.normalize;
+        self.cmd(&["af", "toggle", NORMALIZE]);
+        self.set_osd(if self.set.normalize { "Normalize: on" } else { "Normalize: off" });
+    }
+
+    /// Per-frame housekeeping: keep the display awake while a video plays, copy subtitle lines.
+    fn housekeeping(&mut self) {
+        let playing_video = !self.st.idle && !self.st.paused && self.st.width > 0;
+        if playing_video && self.awake.is_none() && self.smoke.is_none() {
+            self.awake = keepawake::Builder::default()
+                .display(true)
+                .idle(true)
+                .reason("Playing video")
+                .app_name("mormiPlayer")
+                .app_reverse_domain("com.mormitech.mormiplayer")
+                .create()
+                .ok();
+        } else if !playing_video && self.awake.is_some() {
+            self.awake = None;
+        }
+        if self.set.sub_to_clipboard && !self.st.idle {
+            let t = self.mpv.get_str("sub-text").unwrap_or_default();
+            if t != self.last_sub_text {
+                if !t.trim().is_empty() {
+                    if let Ok(mut c) = arboard::Clipboard::new() {
+                        let _ = c.set_text(t.clone());
+                    }
+                }
+                self.last_sub_text = t;
+            }
+        }
+    }
+
     fn play_pause(&mut self) {
         if self.st.idle {
             if let Some(p) = self.st.path.clone() {
@@ -571,7 +831,8 @@ impl Player {
     fn run_act(&mut self, ctx: &egui::Context, a: Act) {
         self.dialog = None;
         match a {
-            Act::Close => {}
+            Act::Close => self.trash_target = None,
+            Act::Trash => self.trash_now(),
             Act::CheckNow => self.check_updates(),
             Act::OpenReleasePage => {
                 let page = self.update_pending.take().map_or(updater::PAGE.to_string(), |r| r.page);
@@ -1031,7 +1292,7 @@ impl Player {
     // ---------------------------------------------------------------- input
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() || self.dialog.is_some() || self.goto.is_some() {
+        if ctx.egui_wants_keyboard_input() || self.dialog.is_some() || self.goto.is_some() || self.open_dlg.is_some() {
             return;
         }
         let cmd = Modifiers::COMMAND; // Ctrl in MPC-HC, Cmd on macOS
@@ -1085,7 +1346,10 @@ impl Player {
             self.toggle_fullscreen(ctx);
         }
         if k(cmd, Key::O) {
-            self.open_dialog();
+            self.open_url_dialog();
+        }
+        if k(Modifiers::NONE, Key::Delete) || (cfg!(target_os = "macos") && k(cmd, Key::Backspace)) {
+            self.ask_trash();
         }
         if k(cmd, Key::L) {
             self.subtitle_dialog();
@@ -1285,8 +1549,11 @@ impl Player {
             self.open_dialog();
         }
         ui.separator();
-        if ui.add(egui::Button::new("Open File…").shortcut_text(sc("Ctrl+O"))).clicked() {
-            self.open_dialog();
+        if ui.add(egui::Button::new("Open File/URL…").shortcut_text(sc("Ctrl+O"))).clicked() {
+            self.open_url_dialog();
+        }
+        if ui.add(egui::Button::new("Open Directory…")).clicked() {
+            self.open_directory();
         }
         ui.add_enabled(false, egui::Button::new("Open DVD/BD…").shortcut_text(sc("Ctrl+D")));
         ui.menu_button("Recent Files", |ui| {
@@ -1345,6 +1612,10 @@ impl Player {
             let t = self.properties();
             self.dialog("Properties", t, &[("OK", Act::Close)]);
         }
+        let trash_key = if cfg!(target_os = "macos") { "⌘⌫" } else { "Del" };
+        if ui.add_enabled(self.st.path.as_ref().is_some_and(|p| p.is_file()), egui::Button::new("Move to Trash…").shortcut_text(trash_key)).clicked() {
+            self.ask_trash();
+        }
         if ui.add_enabled(self.st.path.is_some(), egui::Button::new("Open File Location").shortcut_text(sc("Ctrl+Shift+F10"))).clicked() {
             self.open_location();
         }
@@ -1366,6 +1637,7 @@ impl Player {
         ui.separator();
         ui.add(egui::Checkbox::new(&mut self.set.remaining_time, "Remaining Time"));
         ui.add(egui::Checkbox::new(&mut self.set.show_ms, "Show Milliseconds"));
+        ui.add(egui::Checkbox::new(&mut self.set.hide_pointer, "Hide Pointer While Playing"));
         ui.separator();
         if ui.add(egui::Button::new("Full Screen").shortcut_text(sc("Alt+Enter"))).clicked() {
             self.toggle_fullscreen(&ctx);
@@ -1393,11 +1665,15 @@ impl Player {
             }
             ui.separator();
             ui.menu_button("Aspect Ratio", |ui| {
-                for (label, v) in [("Default (DAR)", "no"), ("4:3", "4:3"), ("5:4", "5:4"), ("16:9", "16:9"), ("2.35:1", "2.35:1"), ("1.85:1", "1.85:1")] {
-                    if ui.button(label).clicked() {
+                for (label, v) in ASPECTS {
+                    if ui.button(*label).clicked() {
                         self.mpv.set_str("video-aspect-override", v);
                         self.set_osd(format!("Aspect ratio: {label}"));
                     }
+                }
+                ui.separator();
+                if ui.button("Next Preset").clicked() {
+                    self.next_aspect();
                 }
             });
             if ui.button("Rotate Clockwise").clicked() {
@@ -1473,6 +1749,15 @@ impl Player {
                     self.set_speed(r);
                 }
             }
+            ui.separator();
+            let src = self.mpv.get_f64("container-fps").unwrap_or(0.0);
+            ui.add_enabled_ui(src > 0.0, |ui| {
+                for fps in [23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0] {
+                    if ui.button(format!("Play at {fps} fps")).on_hover_text(format!("source: {src:.3} fps")).clicked() {
+                        self.rate_for_fps(fps);
+                    }
+                }
+            });
         });
         if ui.add(egui::Button::new("Decrease Rate").shortcut_text(sc("Ctrl+Down"))).clicked() {
             self.step_rate(false);
@@ -1498,6 +1783,14 @@ impl Player {
             }
             if ui.add(egui::Button::new(if self.st.mute { "Unmute" } else { "Mute" }).shortcut_text(sc("Ctrl+M"))).clicked() {
                 self.toggle_mute();
+            }
+            ui.separator();
+            if ui.add(egui::Button::selectable(self.set.normalize, "Normalize")).clicked() {
+                self.toggle_normalize();
+            }
+            if ui.add(egui::Button::new("Boost to 150%")).clicked() {
+                self.mpv.set_f64("volume", 150.0);
+                self.set_osd("Volume: 150%");
             }
         });
         ui.menu_button("After Playback", |ui| {
@@ -1620,6 +1913,15 @@ impl Player {
             ui.add_enabled(false, egui::Button::new("No tracks"));
         }
         let audio_extra = kind == "audio";
+        if kind == "video" && list.len() > 1 {
+            ui.separator();
+            if ui.button("Next Video Stream").clicked() {
+                self.cycle_track("video", true);
+            }
+            if ui.button("Previous Video Stream").clicked() {
+                self.cycle_track("video", false);
+            }
+        }
         for t in list {
             if ui.radio(t.selected, t.label()).clicked() {
                 self.select_track(kind, Some(t.id));
@@ -1634,6 +1936,7 @@ impl Player {
             if ui.add_enabled(!self.st.idle, egui::Button::new("Load Subtitles…")).clicked() {
                 self.subtitle_dialog();
             }
+            ui.checkbox(&mut self.set.sub_to_clipboard, "Copy Lines to Clipboard");
             let mut forced = self.mpv.get_flag("sub-forced-events-only").unwrap_or(false);
             if ui.checkbox(&mut forced, "Forced Only").changed() {
                 self.toggle_forced_only();
@@ -1878,11 +2181,11 @@ impl Player {
                 }
             }
         }
-        // full screen: hide the pointer after 2 s without moving
+        // hide the pointer after 2 s without moving: always in full screen, in a window if chosen
         if ctx.input(|i| i.pointer.delta() != Vec2::ZERO) {
             self.pointer_moved = Instant::now();
         }
-        if self.fullscreen && !self.st.idle {
+        if (self.fullscreen || self.set.hide_pointer) && !self.st.idle && !self.st.paused {
             if self.pointer_moved.elapsed() > Duration::from_secs(2) && resp.hovered() {
                 ctx.set_cursor_icon(egui::CursorIcon::None);
             } else {
@@ -1925,6 +2228,7 @@ impl eframe::App for Player {
         if !self.st.idle {
             self.watch_subtitles();
         }
+        self.housekeeping();
         if self.pending_open.is_some() && self.video.lock().unwrap().is_ready() {
             let f = self.pending_open.take().unwrap();
             self.open(&f);
@@ -2002,6 +2306,7 @@ impl eframe::App for Player {
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.video_area(ui));
         self.draw_goto(&ctx);
+        self.draw_open(&ctx);
         self.draw_dialog(&ctx);
 
         if !self.st.idle && !self.st.paused {
@@ -2101,6 +2406,44 @@ fn save_png(path: &Path, img: &egui::ColorImage) -> Result<(), String> {
     w.write_image_data(&bytes).map_err(|e| e.to_string())
 }
 
+/// yt-dlp on PATH, in the usual install places, or next to the player.
+fn find_ytdl() -> Option<PathBuf> {
+    let exe = if cfg!(windows) { "yt-dlp.exe" } else { "yt-dlp" };
+    let mut dirs: Vec<PathBuf> = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).into_iter().collect();
+    dirs.extend(std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default());
+    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+    if let Some(h) = std::env::var_os("HOME") {
+        dirs.push(PathBuf::from(h).join(".local/bin"));
+    }
+    dirs.into_iter().map(|d| d.join(exe)).find(|p| p.is_file())
+}
+
+/// yt-dlp's format for a height limit (0 = best).
+fn ytdl_format(height: u32) -> String {
+    if height == 0 { "bestvideo+bestaudio/best".into() } else { format!("bestvideo[height<=?{height}]+bestaudio/best[height<=?{height}]/best") }
+}
+
+/// A URL that is a web page rather than a media file, so it needs yt-dlp.
+fn is_web_page(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or("");
+    let ext = path.rsplit('/').next().and_then(|n| n.rsplit_once('.')).map(|(_, e)| e.to_lowercase());
+    !ext.is_some_and(|e| VIDEO_EXTS.contains(&e.as_str()) || ["m3u8", "mpd", "m3u", "pls"].contains(&e.as_str()))
+}
+
+/// mpv reports aspect overrides as numbers ("1.778") or as typed ("16:9").
+fn aspect_eq(preset: &str, cur: &str) -> bool {
+    let n = |s: &str| -> Option<f64> {
+        if s == "no" || s == "-1" || s == "-1.000000" {
+            return Some(-1.0);
+        }
+        match s.split_once(':') {
+            Some((a, b)) => Some(a.parse::<f64>().ok()? / b.parse::<f64>().ok()?),
+            None => s.parse().ok(),
+        }
+    };
+    matches!((n(preset), n(cur)), (Some(a), Some(b)) if (a - b).abs() < 0.01)
+}
+
 fn read_png(path: &Path) -> Result<(usize, usize, Vec<u8>), String> {
     let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut dec = png::Decoder::new(std::io::BufReader::new(f));
@@ -2167,6 +2510,16 @@ mod tests {
     fn clipboard() {
         let items = clipboard_items("https://example.com/a.mp4\n\n  /no/such/file.mkv\nfile:///tmp/a%20b.mkv\n\"http://x/y\"\n");
         assert_eq!(items, vec!["https://example.com/a.mp4", "/tmp/a b.mkv", "http://x/y"]);
+    }
+    #[test]
+    fn web() {
+        assert!(is_web_page("https://www.youtube.com/watch?v=abc"));
+        assert!(!is_web_page("https://example.com/v/clip.mp4?x=1"));
+        assert!(!is_web_page("https://example.com/live/index.m3u8"));
+        assert!(ytdl_format(720).contains("height<=?720"));
+        assert!(aspect_eq("16:9", "1.777778"));
+        assert!(aspect_eq("no", "-1.000000"));
+        assert!(!aspect_eq("4:3", "1.777778"));
     }
     #[test]
     fn times() {
