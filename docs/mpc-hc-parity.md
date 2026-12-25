@@ -182,14 +182,14 @@ with MPC-HC's. These features exist only in MPC-BE and are labelled
 | History window: search, Enter plays, remove, copy paths | ⬜ | #92 |
 | Multiple playlists in tabs, folder (Explorer) playlist | ⬜ | #93 |
 | Playlist sort, randomize/restore, remove missing, clipboard, search bar, dock position | ⬜ | #94 |
-| Copy frame to clipboard, add to playlist from clipboard | ⬜ | #95 |
-| Load external audio, dub folders | ⬜ | #96 |
+| Copy frame to clipboard (File menu), add to playlist from clipboard (Ctrl+V: paths, file:// and stream URLs) | ✅ | #95 |
+| File → Load Audio…, auto-load same-name audio next to the video and in `fandub/`, `audio/` (verified) | ✅ | #96 |
 | Sound processing: channel mixer, bass to LFE, center level, gain, filter presets | ⬜ | #97 |
 | Stereo 3D modes and stereo subtitles | ⬜ | #98 |
-| Remaining time, milliseconds, zero hours, clock in the OSD | ⬜ | #99 |
+| Remaining time (View menu or click the status-bar time), milliseconds | 🟡 (no clock OSD) | #99 |
 | Full-screen flybar | ⬜ | #100 |
-| Medium and keyframe jumps, Jump to Beginning | ⬜ | #101 |
-| Subtitle Enable, Forced only, Reload, auto-reload, LRC lyrics | ⬜ | #102 |
+| Navigate → Jump: small 1 s / medium 5 s / large 20 s, next/previous keyframe (Shift+Right/Left), Jump to Beginning (Home) | ✅ (distances fixed until Options, #49) | #101 |
+| Subtitle Forced Only, Reload, auto-reload when the file changes, .lrc lyrics | 🟡 (no shift up/down, Save Subtitle) | #102 |
 | Move to primary screen, toggle drag-by-video | ⬜ | #103 |
 | HDR / Dolby Vision output, tone mapping | ⬜ | #104 |
 | Next/previous video stream | ⬜ | #105 |

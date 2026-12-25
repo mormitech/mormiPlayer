@@ -1709,8 +1709,9 @@ dependencies = [
 
 [[package]]
 name = "mormiplayer"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
+ "arboard",
  "eframe",
  "libloading 0.9.1",
  "png 0.17.16",

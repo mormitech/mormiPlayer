@@ -405,6 +405,8 @@ pub struct Track {
     pub selected: bool,
     pub default: bool,
     pub forced: bool,
+    /// the file of an external track (subtitle or audio added from disk)
+    pub file: Option<String>,
 }
 
 impl Track {
@@ -454,6 +456,7 @@ impl Mpv {
                     selected: self.get_flag(&p("selected")).unwrap_or(false),
                     default: self.get_flag(&p("default")).unwrap_or(false),
                     forced: self.get_flag(&p("forced")).unwrap_or(false),
+                    file: self.get_str(&p("external-filename")),
                 })
             })
             .collect()

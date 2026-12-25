@@ -5,7 +5,7 @@
 use std::{
     path::{Path, PathBuf},
     sync::{mpsc, Arc, Mutex},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use eframe::{
@@ -28,9 +28,12 @@ pub const VIDEO_EXTS: &[&str] = &[
     "flv", "wmv", "asf", "3gp", "divx", "xvid", "rm", "rmvb", "mxf", "y4m", "h264", "h265", "hevc", "mp3",
     "flac", "m4a", "aac", "opus", "wav", "mka",
 ];
-pub const SUB_EXTS: &[&str] = &["srt", "ass", "ssa", "sub", "idx", "vtt", "sup", "smi", "txt"];
+pub const SUB_EXTS: &[&str] = &["srt", "ass", "ssa", "sub", "idx", "vtt", "sup", "smi", "txt", "lrc"];
+pub const AUDIO_EXTS: &[&str] = &["mka", "ac3", "eac3", "dts", "aac", "m4a", "mp3", "flac", "opus", "ogg", "wav", "thd"];
 
 const SEEK_STEP: f64 = 5.0; // MPC-HC's "medium" jump (Left/Right)
+const JUMP_SMALL: f64 = 1.0; // MPC-BE's default small jump
+const JUMP_LARGE: f64 = 20.0; // MPC-BE's default large jump
 const SUB_DELAY_STEP: f64 = 0.5; // MPC-HC's default subtitle delay step, 500 ms (F1/F2)
 const AUDIO_DELAY_STEP: f64 = 0.01;
 const RATES: &[f64] = &[0.25, 0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0];
@@ -145,6 +148,9 @@ pub struct Player {
     screenshot_asked: bool,
     shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
     last_title: String,
+    /// external subtitle files and their modification time, for auto-reload (MPC-BE)
+    sub_files: Vec<(i64, String, Option<SystemTime>)>,
+    sub_checked: Instant,
 }
 
 impl Player {
@@ -190,7 +196,9 @@ impl Player {
             ("sub-auto", "fuzzy"),
             ("sub-file-paths", "subtitles:Subtitles:subs:Subs"),
             ("sub-codepage", "auto"),
-            ("audio-file-auto", "no"),
+            // external audio next to the video, and in MPC-BE's dub folder (".\fandub")
+            ("audio-file-auto", "exact"),
+            ("audio-file-paths", "fandub:audio:Audio"),
             ("volume-max", "200"),
             ("screenshot-directory", "~~desktop/"),
         ];
@@ -230,6 +238,8 @@ impl Player {
             screenshot_asked: false,
             shot: Arc::default(),
             last_title: String::new(),
+            sub_files: Vec::new(),
+            sub_checked: Instant::now(),
         };
         p.pending_open = args.file;
         Ok(p)
@@ -291,6 +301,118 @@ impl Player {
         }
         if let Some(f) = d.pick_file() {
             self.load_subtitle(&f);
+        }
+    }
+
+    fn audio_dialog(&mut self) {
+        let mut d = rfd::FileDialog::new().add_filter("Audio", AUDIO_EXTS).add_filter("All files", &["*"]);
+        if let Some(dir) = self.st.path.as_ref().and_then(|p| p.parent()) {
+            d = d.set_directory(dir);
+        }
+        if let Some(f) = d.pick_file() {
+            let p = f.to_string_lossy().into_owned();
+            self.cmd(&["audio-add", &p, "select"]);
+            self.set_osd(format!("Audio: {}", f.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
+        }
+    }
+
+    /// MPC-BE "Copy image to clipboard": the current video frame, without subtitles.
+    fn copy_image(&mut self) {
+        let tmp = std::env::temp_dir().join(format!("mormiplayer-frame-{}.png", std::process::id()));
+        let p = tmp.to_string_lossy().into_owned();
+        let res = self.mpv.command(&["screenshot-to-file", &p, "video"]).and_then(|_| read_png(&tmp)).and_then(|(w, h, rgba)| {
+            arboard::Clipboard::new()
+                .and_then(|mut c| c.set_image(arboard::ImageData { width: w, height: h, bytes: rgba.into() }))
+                .map_err(|e| e.to_string())
+        });
+        let _ = std::fs::remove_file(&tmp);
+        self.set_osd(match res {
+            Ok(()) => "Image copied to the clipboard".to_string(),
+            Err(e) => format!("Could not copy the image: {e}"),
+        });
+    }
+
+    /// MPC-BE "Add to playlist from clipboard": file paths or URLs, one per line.
+    fn paste_to_playlist(&mut self) {
+        let text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default();
+        let items = clipboard_items(&text);
+        if items.is_empty() {
+            self.set_osd("No files or URLs in the clipboard");
+            return;
+        }
+        let n = items.len();
+        for (i, it) in items.into_iter().enumerate() {
+            if i == 0 && self.st.idle {
+                self.cmd(&["loadfile", &it, "replace"]);
+                self.mpv.set_flag("pause", false);
+                if !it.contains("://") {
+                    self.st.path = Some(PathBuf::from(&it));
+                }
+            } else {
+                self.cmd(&["loadfile", &it, "append"]);
+            }
+        }
+        self.set_osd(format!("Added to the playlist: {n}"));
+    }
+
+    /// MPC-BE Jump Forward/Backward (keyframe): to the next or previous keyframe.
+    fn keyframe_step(&mut self, forward: bool) {
+        if self.st.idle {
+            return;
+        }
+        // going back from a keyframe while playing would land on the same one, so step back further
+        let d = if forward { "0.05" } else if self.st.paused { "-0.05" } else { "-1" };
+        self.cmd(&["seek", d, "relative+keyframes"]);
+    }
+
+    fn toggle_forced_only(&mut self) {
+        let on = !self.mpv.get_flag("sub-forced-events-only").unwrap_or(false);
+        self.mpv.set_flag("sub-forced-events-only", on);
+        self.set_osd(if on { "Forced subtitles only: on" } else { "Forced subtitles only: off" });
+    }
+
+    fn reload_subtitles(&mut self) {
+        if let Some(t) = self.st.tracks.iter().find(|t| t.kind == "sub" && t.selected && t.external) {
+            let id = t.id.to_string();
+            self.cmd(&["sub-reload", &id]);
+            self.set_osd("Subtitles reloaded");
+        }
+    }
+
+    /// MPC-BE "Auto-reload subtitle files after detecting modification", checked once a second.
+    fn watch_subtitles(&mut self) {
+        if self.sub_checked.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.sub_checked = Instant::now();
+        let mtime = |f: &str| std::fs::metadata(f).and_then(|m| m.modified()).ok();
+        let current: Vec<(i64, String)> = self.st.tracks.iter().filter(|t| t.kind == "sub" && t.external).filter_map(|t| Some((t.id, t.file.clone()?))).collect();
+        let mut reload = Vec::new();
+        let mut next = Vec::new();
+        for (id, f) in current {
+            let now = mtime(&f);
+            if let Some((_, _, before)) = self.sub_files.iter().find(|(i, g, _)| *i == id && *g == f) {
+                if now.is_some() && now != *before {
+                    reload.push(id);
+                }
+            }
+            next.push((id, f, now));
+        }
+        self.sub_files = next;
+        for id in reload {
+            let id = id.to_string();
+            self.cmd(&["sub-reload", &id]);
+            self.set_osd("Subtitle file changed: reloaded");
+        }
+    }
+
+    /// The status bar time: played or left (MPC-BE), with or without milliseconds.
+    fn time_text(&self) -> String {
+        let f = if self.set.show_ms { fmt_time_ms } else { fmt_time };
+        if self.set.remaining_time {
+            format!("-{} / {}", f((self.st.duration - self.st.time).max(0.0)), f(self.st.duration))
+        } else {
+            format!("{} / {}", f(self.st.time), f(self.st.duration))
         }
     }
 
@@ -924,10 +1046,10 @@ impl Player {
             self.cmd(&["frame-back-step"]);
         }
         if k(shift, Key::ArrowRight) {
-            self.seek_rel(SEEK_STEP, true);
+            self.keyframe_step(true);
         }
         if k(shift, Key::ArrowLeft) {
-            self.seek_rel(-SEEK_STEP, true);
+            self.keyframe_step(false);
         }
         if k(Modifiers::NONE, Key::ArrowRight) {
             self.seek_rel(SEEK_STEP, false);
@@ -970,6 +1092,9 @@ impl Player {
         }
         if k(cmd, Key::C) {
             self.close_file();
+        }
+        if k(cmd, Key::V) {
+            self.paste_to_playlist();
         }
         if k(alt, Key::X) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1196,12 +1321,25 @@ impl Player {
         if ui.add_enabled(!idle, egui::Button::new("Save Image (Auto)").shortcut_text("F5")).clicked() {
             self.save_image_auto();
         }
+        if ui.add_enabled(!idle, egui::Button::new("Copy Image to Clipboard")).clicked() {
+            self.copy_image();
+        }
+        if ui.add(egui::Button::new("Add to Playlist from Clipboard").shortcut_text(sc("Ctrl+V"))).clicked() {
+            self.paste_to_playlist();
+        }
         ui.separator();
         ui.menu_button("Subtitles", |ui| {
             if ui.add_enabled(!idle, egui::Button::new("Load Subtitles…").shortcut_text(sc("Ctrl+L"))).clicked() {
                 self.subtitle_dialog();
             }
+            let ext = self.st.tracks.iter().any(|t| t.kind == "sub" && t.selected && t.external);
+            if ui.add_enabled(ext, egui::Button::new("Reload Subtitles")).clicked() {
+                self.reload_subtitles();
+            }
         });
+        if ui.add_enabled(!idle, egui::Button::new("Load Audio…")).clicked() {
+            self.audio_dialog();
+        }
         ui.separator();
         if ui.add_enabled(!idle, egui::Button::new("Properties").shortcut_text("Shift+F10")).clicked() {
             let t = self.properties();
@@ -1218,13 +1356,16 @@ impl Player {
 
     fn view_menu(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        if ui.add(egui::Button::selectable(self.caption, "Caption && Menu").shortcut_text(sc("Ctrl+0"))).clicked() {
+        if ui.add(egui::Button::selectable(self.caption, "Caption & Menu").shortcut_text(sc("Ctrl+0"))).clicked() {
             self.toggle_caption(&ctx);
         }
         ui.add(egui::Checkbox::new(&mut self.set.show_seek, "Seek Bar"));
         ui.add(egui::Checkbox::new(&mut self.set.show_controls, "Controls"));
         ui.add(egui::Checkbox::new(&mut self.set.show_status, "Status"));
         ui.add(egui::Checkbox::new(&mut self.set.show_playlist, "Playlist"));
+        ui.separator();
+        ui.add(egui::Checkbox::new(&mut self.set.remaining_time, "Remaining Time"));
+        ui.add(egui::Checkbox::new(&mut self.set.show_ms, "Show Milliseconds"));
         ui.separator();
         if ui.add(egui::Button::new("Full Screen").shortcut_text(sc("Alt+Enter"))).clicked() {
             self.toggle_fullscreen(&ctx);
@@ -1385,6 +1526,33 @@ impl Player {
         if ui.add_enabled(!idle, egui::Button::new("Go To…").shortcut_text(sc("Ctrl+G"))).clicked() {
             self.open_goto();
         }
+        ui.add_enabled_ui(!idle, |ui| {
+            ui.menu_button("Jump", |ui| {
+                for (label, d, key) in [
+                    ("Forward (small)", JUMP_SMALL, ""),
+                    ("Backward (small)", -JUMP_SMALL, ""),
+                    ("Forward (medium)", SEEK_STEP, "Right"),
+                    ("Backward (medium)", -SEEK_STEP, "Left"),
+                    ("Forward (large)", JUMP_LARGE, ""),
+                    ("Backward (large)", -JUMP_LARGE, ""),
+                ] {
+                    if ui.add(egui::Button::new(label).shortcut_text(key)).clicked() {
+                        self.seek_rel(d, false);
+                    }
+                }
+                ui.separator();
+                if ui.add(egui::Button::new("Next Keyframe").shortcut_text("Shift+Right")).clicked() {
+                    self.keyframe_step(true);
+                }
+                if ui.add(egui::Button::new("Previous Keyframe").shortcut_text("Shift+Left")).clicked() {
+                    self.keyframe_step(false);
+                }
+                ui.separator();
+                if ui.add(egui::Button::new("Jump to Beginning").shortcut_text("Home")).clicked() {
+                    self.cmd(&["seek", "0", "absolute"]);
+                }
+            });
+        });
         ui.separator();
         ui.menu_button("Chapters", |ui| {
             let n = self.mpv.get_i64("chapter-list/count").unwrap_or(0);
@@ -1451,6 +1619,7 @@ impl Player {
         if list.is_empty() && kind != "sub" {
             ui.add_enabled(false, egui::Button::new("No tracks"));
         }
+        let audio_extra = kind == "audio";
         for t in list {
             if ui.radio(t.selected, t.label()).clicked() {
                 self.select_track(kind, Some(t.id));
@@ -1465,11 +1634,25 @@ impl Player {
             if ui.add_enabled(!self.st.idle, egui::Button::new("Load Subtitles…")).clicked() {
                 self.subtitle_dialog();
             }
+            let mut forced = self.mpv.get_flag("sub-forced-events-only").unwrap_or(false);
+            if ui.checkbox(&mut forced, "Forced Only").changed() {
+                self.toggle_forced_only();
+            }
+            let ext = self.st.tracks.iter().any(|t| t.kind == "sub" && t.selected && t.external);
+            if ui.add_enabled(ext, egui::Button::new("Reload")).clicked() {
+                self.reload_subtitles();
+            }
             let mut ov = self.mpv.get_str("sub-ass-override").is_some_and(|s| s == "force");
             if ui.checkbox(&mut ov, "Override All Styles").changed() {
                 self.mpv.set_str("sub-ass-override", if ov { "force" } else { "yes" });
             }
             ui.label(format!("Delay: {:.0} ms  (F1 / F2)", self.st.sub_delay * 1000.0));
+        }
+        if audio_extra {
+            ui.separator();
+            if ui.add_enabled(!self.st.idle, egui::Button::new("Load Audio…")).clicked() {
+                self.audio_dialog();
+            }
         }
     }
 
@@ -1592,7 +1775,10 @@ impl Player {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if !self.st.idle {
-                    ui.label(format!("{} / {}", fmt_time(self.st.time), fmt_time(self.st.duration)));
+                    let t = ui.add(egui::Label::new(self.time_text()).sense(Sense::click())).on_hover_text("Click: time played / time left");
+                    if t.clicked() {
+                        self.set.remaining_time = !self.set.remaining_time;
+                    }
                 }
             });
         });
@@ -1736,6 +1922,9 @@ impl eframe::App for Player {
         let ctx = ui.ctx().clone();
         let was_idle = self.st.idle;
         self.poll_mpv();
+        if !self.st.idle {
+            self.watch_subtitles();
+        }
         if self.pending_open.is_some() && self.video.lock().unwrap().is_ready() {
             let f = self.pending_open.take().unwrap();
             self.open(&f);
@@ -1912,6 +2101,44 @@ fn save_png(path: &Path, img: &egui::ColorImage) -> Result<(), String> {
     w.write_image_data(&bytes).map_err(|e| e.to_string())
 }
 
+fn read_png(path: &Path) -> Result<(usize, usize, Vec<u8>), String> {
+    let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut dec = png::Decoder::new(std::io::BufReader::new(f));
+    dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut r = dec.read_info().map_err(|e| e.to_string())?;
+    let mut buf = vec![0; r.output_buffer_size()];
+    let info = r.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let (w, h) = (info.width as usize, info.height as usize);
+    buf.truncate(info.buffer_size());
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => buf,
+        png::ColorType::Rgb => buf.chunks(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
+        png::ColorType::GrayscaleAlpha => buf.chunks(2).flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
+        png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        png::ColorType::Indexed => return Err("indexed PNG".into()),
+    };
+    Ok((w, h, rgba))
+}
+
+/// Paths (existing files) and URLs from clipboard text, one per line; file:// URLs become paths.
+pub fn clipboard_items(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|l| l.trim().trim_matches('"'))
+        .filter(|l| !l.is_empty())
+        .filter_map(|l| {
+            if let Some(p) = l.strip_prefix("file://") {
+                Some(p.replace("%20", " "))
+            } else if l.contains("://") {
+                Some(l.to_string())
+            } else if Path::new(l).exists() {
+                Some(l.to_string())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 /// hh:mm:ss.mmm, for the Go To dialog.
 pub fn fmt_time_ms(t: f64) -> String {
     let ms = (t.max(0.0) * 1000.0).round() as u64;
@@ -1935,6 +2162,11 @@ mod tests {
         assert_eq!(parse_time("a:b"), None);
         assert_eq!(parse_time("1:2:3:4"), None);
         assert_eq!(fmt_time_ms(3723.5), "01:02:03.500");
+    }
+    #[test]
+    fn clipboard() {
+        let items = clipboard_items("https://example.com/a.mp4\n\n  /no/such/file.mkv\nfile:///tmp/a%20b.mkv\n\"http://x/y\"\n");
+        assert_eq!(items, vec!["https://example.com/a.mp4", "/tmp/a b.mkv", "http://x/y"]);
     }
     #[test]
     fn times() {

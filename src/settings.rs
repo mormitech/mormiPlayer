@@ -20,6 +20,10 @@ pub struct Settings {
     /// "nothing", "exit" or "next"
     pub after_playback: String,
     pub volume: f64,
+    /// status bar shows the time left instead of the time played (MPC-BE)
+    pub remaining_time: bool,
+    /// status bar shows milliseconds (MPC-BE)
+    pub show_ms: bool,
 }
 
 impl Default for Settings {
@@ -32,6 +36,8 @@ impl Default for Settings {
             show_playlist: false,
             after_playback: "nothing".into(),
             volume: 100.0,
+            remaining_time: false,
+            show_ms: false,
         }
     }
 }
@@ -55,6 +61,8 @@ impl Settings {
             show_playlist: b("show_playlist", d.show_playlist),
             after_playback: v["after_playback"].as_str().unwrap_or(&d.after_playback).to_string(),
             volume: v["volume"].as_f64().unwrap_or(d.volume).clamp(0.0, 100.0),
+            remaining_time: b("remaining_time", d.remaining_time),
+            show_ms: b("show_ms", d.show_ms),
         }
     }
 
@@ -67,6 +75,8 @@ impl Settings {
             "show_playlist": self.show_playlist,
             "after_playback": self.after_playback,
             "volume": self.volume,
+            "remaining_time": self.remaining_time,
+            "show_ms": self.show_ms,
         })
     }
 
