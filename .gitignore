@@ -1,0 +1,5 @@
+/target
+*.dmg
+*.zip
+*.tar.gz
+.DS_Store

@@ -1,0 +1,112 @@
+name: Build
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            name: macos-arm64
+          - os: windows-latest
+            name: windows-x64
+          - os: ubuntu-24.04
+            name: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      # libmpv + FFmpeg for the package (the binary loads libmpv at run time, so it builds
+      # without it; the package is what carries it)
+      - name: libmpv (macOS)
+        if: runner.os == 'macOS'
+        run: brew install mpv
+      - name: libmpv (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libmpv-dev patchelf xvfb mesa-utils ffmpeg
+
+      - run: cargo test
+      - run: cargo build --release
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          packaging/macos/make-app.sh
+          cd target/release && ditto -c -k --keepParent mormiPlayer.app ../../mormiPlayer-${{ matrix.name }}.zip
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force dist/mormiPlayer | Out-Null
+          pwsh packaging/windows/fetch-libmpv.ps1 -Dest dist/mormiPlayer
+          Copy-Item target/release/mormiplayer.exe, LICENSE, README.md dist/mormiPlayer/
+          Compress-Archive -Path dist/mormiPlayer -DestinationPath mormiPlayer-${{ matrix.name }}.zip
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          packaging/linux/bundle.sh
+          tar -czf mormiPlayer-${{ matrix.name }}.tar.gz -C target/release mormiPlayer
+
+      # Playback smoke test. CI machines have no real GPU, so a failure here is reported but
+      # does not fail the build; the local macOS run is the reference (docs/mpc-hc-parity.md).
+      - name: Smoke test (macOS)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: scripts/smoke-test.sh target/release/mormiPlayer.app/Contents/MacOS/mormiplayer
+      - name: Smoke test (Linux, Xvfb + Mesa)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: xvfb-run -a -s "-screen 0 1280x800x24" scripts/smoke-test.sh target/release/mormiPlayer/mormiplayer
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mormiPlayer-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            mormiPlayer-*.zip
+            mormiPlayer-*.tar.gz
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check tag matches Cargo.toml version
+        run: |
+          [ "v$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" = "$GITHUB_REF_NAME" ] \
+            || { echo "Tag $GITHUB_REF_NAME does not match the Cargo.toml version"; exit 1; }
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Checksums (used by the in-app updater)
+        run: |
+          cd release
+          find . -mindepth 2 -type f -exec mv {} . \;
+          find . -mindepth 1 -type d -empty -delete
+          sha256sum * > SHA256SUMS.txt
+          ls -l
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --repo "$GITHUB_REPOSITORY" --title "mormiPlayer $GITHUB_REF_NAME" \
+            --generate-notes
