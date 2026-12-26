@@ -145,6 +145,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: release
+          # the packages only, not the smoke-* screenshots
+          pattern: mormiPlayer-*
           merge-multiple: true
       - name: Checksums (used by the in-app updater)
         run: |
