@@ -18,7 +18,7 @@ mpv but were not exercised by hand.
 
 | MPC-HC | mormiPlayer | Status | Ticket |
 |---|---|---|---|
-| Menu bar | egui menu bar, same menus in the same order | ✅ | |
+| Menu bar | egui menu bar on Linux and Windows, the system menu bar on macOS (application menu with Settings ⌘, and Quit ⌘Q); same menus in the same order | ✅ | #87 |
 | Right-click menu with the whole menu tree | Play/Pause, Full Screen, then File … Help | ✅ | #1 |
 | Video area, letterboxed, black | libmpv render API (verified) | ✅ | |
 | Logo when nothing is open | text prompt | 🟡 | #2 |
@@ -26,15 +26,15 @@ mpv but were not exercised by hand.
 | Seek bar preview thumbnail, chapter marks | — | ⬜ | #12 |
 | Toolbar: Play, Pause, Stop, Prev, Rewind, Forward, Next, Frame Step, volume, mute | drawn shapes | 🟡 | #3 (MPC-HC images) |
 | Status bar: state, rate, time / duration | ✅ | ✅ | |
-| Caption & Menu (Ctrl+0) | hides menu bar and title bar; drag the video to move the window | ✅ | #5 |
+| Caption & Menu (Ctrl+0) | hides menu bar and title bar; dragging the video moves the window, with or without them | ✅ | #5 |
 | View presets Minimal / Compact / Normal (1/2/3) | — | ⬜ | #4 |
 | Information / Statistics panels (Ctrl+3 / Ctrl+4) | — | ⬜ | #6, #7 |
 | Playlist panel (Ctrl+7) | right panel: double-click plays, Add…, Shuffle, Clear, Save .m3u, context menu Play/Move Up/Move Down/Remove; .m3u/.pls open as playlists (mpv) | 🟡 (no drag reorder, sort, .mpcpl) | #8 |
 | Subresync / Navigation / Capture panels | — | ⬜ | #9, #10, #11 |
 | OSD messages | volume, rate, tracks, delays, A-B, file name (N), time (Ctrl+I) | 🟡 (no OSD font options) | #15 |
 | Window title "file - player" | ✅ | ✅ | |
-| Click = play/pause, double-click = full screen | ✅ | ✅ | |
-| Wheel = volume, Ctrl+wheel = large jump | one step per notch | ✅ | |
+| Click = play/pause, double-click = full screen | a click waits for the double-click time, so a double click does not also pause; set in Options → Mouse | ✅ | |
+| Wheel = volume, Ctrl+wheel = large jump | one step per notch; on macOS fingers up is louder, whatever natural scrolling is set to | ✅ | |
 | Auto-hide pointer | after 2 s while playing, in full screen and (View → Hide Pointer While Playing) in a window | ✅ | #16 |
 | Remember window size and position | eframe `persist_window` | ✅ | #14 |
 | Modern/light theme | egui dark visuals | 🟡 | #13 |
@@ -72,7 +72,7 @@ mpv but were not exercised by hand.
 | MPC-HC | Shortcut | mormiPlayer | Status | Ticket |
 |---|---|---|---|---|
 | Seek Bar / Controls / Status / Playlist | Ctrl+1 / 2 / 5 / 7 | toggles, remembered | ✅ | |
-| Full Screen | Alt+Enter, F11, double-click | bars come back near the edges | ✅ | |
+| Full Screen | F, Alt+Enter, F11, double-click | bars come back near the edges | ✅ | |
 | Full screen options (monitor, launch in FS, exit at end, display mode) | | — | ⬜ | #42, #43 |
 | Zoom 25% / 50% / 100% / 200% | Alt+\` / 1 / 2 / 3 | resizes the window to the video | ✅ | #36 |
 | Auto Fit / Auto Fit larger only | Alt+4 / Alt+5 | fits 75% of the screen | ✅ | #36 |
@@ -80,7 +80,7 @@ mpv but were not exercised by hand.
 | Video Frame: Normal / Stretch / Touch from Inside / Outside | | `keepaspect`, `panscan` | 🟡 (no Half/Double/Zoom 1-2) | #37 |
 | Aspect Ratio presets, Next Preset | | Default, 4:3, 5:4, 16:9, 2.35:1, 1.85:1 | ✅ | #39 |
 | Pan & Scan | numpad | Rotate Clockwise + Reset | 🟡 | #38 |
-| On Top: Default / Always / While Playing / While Playing Video | Ctrl+A | ✅ | ✅ | #40 |
+| On Top: Default / Always / While Playing / While Playing Video | Ctrl+A | View → Always on Top, and the On Top submenu | ✅ | #40 |
 | Renderer settings, color management, VSync, stats (Ctrl+J) | | mpv defaults | ⬜ | #44 |
 | Options… | O | ⌘, on macOS too | ✅ | #41 |
 
@@ -149,7 +149,7 @@ mpv but were not exercised by hand.
 | Keys, Mouse, Web interface, Advanced | — | ⬜ | #70, #71, #72, #73 |
 | Home Page, About | ✅ | ✅ | |
 | Check for Updates (download, SHA-256, install) | as mormiAmp/mormiCommander | 🟡 (download + check verified against v0.5.0; install step not tried yet) | #74 |
-| Remind Me to Check Weekly | as mormiView/mormiCommander | ✅ | |
+| Remind Me to Check Weekly | removed in 0.8: the player goes online only when asked | — | |
 | Command Line Switches | `--help` | 🟡 | #75 |
 | Translations | — | ⬜ | #76 |
 
@@ -168,7 +168,7 @@ Theora/OGG: decoder present; CI's Linux codec matrix encodes and plays a Theora 
 | Windows x64 zip with libmpv-2.dll, and an Inno Setup installer; CI plays the test clip on Windows with Mesa's software OpenGL (D3D11 hardware decoding not tried on a real GPU) | ✅ | #84, #83 |
 | macOS Intel/universal, notarization | ⬜ | #81, #82 |
 | App icon (window, .app, .exe, .desktop) | ✅ | #86 |
-| Native macOS menu bar | ⬜ | #87 |
+| Native macOS menu bar | ✅ | #87 |
 | Media keys / Now Playing | ⬜ | #79 |
 | Keep the display awake while a video plays (keepawake: IOKit, SetThreadExecutionState, D-Bus inhibit) | ✅ | #80 |
 | DirectShow filters, EVR/madVR renderers, Logitech LCD… | ➖ | #89 |

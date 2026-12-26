@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use eframe::egui;
 
 use super::Player;
-use crate::{remind, settings::{self, Settings}};
+use crate::{paths, settings::{self, Settings}};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -104,7 +104,7 @@ fn ms_field(ui: &mut egui::Ui, v: &mut u32) {
 impl Player {
     pub(super) fn open_options(&mut self, page: Option<Page>) {
         let page = page.or(self.options.as_ref().map(|o| o.page)).unwrap_or(Page::Player);
-        self.options = Some(OptionsDlg { page, draft: self.set.clone(), portable: remind::portable_dir().is_some(), note: None, confirm_reset: false });
+        self.options = Some(OptionsDlg { page, draft: self.set.clone(), portable: paths::portable_dir().is_some(), note: None, confirm_reset: false });
     }
 
     /// Pushes the settings that live in mpv (languages, subtitle search, loop, resume).
@@ -159,67 +159,54 @@ impl Player {
 
     pub(super) fn draw_options(&mut self, ctx: &egui::Context) {
         let Some(mut dlg) = self.options.take() else { return };
-        let mut open = true;
         let mut result: Option<bool> = None; // Some(true) = OK, Some(false) = Cancel
         let mut apply = false;
-        // fits inside the player window, however small it is
-        let screen = ctx.content_rect();
-        let win_h = (screen.height() - 40.0).clamp(260.0, 480.0);
-        let page_h = win_h - 90.0;
-        egui::Window::new("Options")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_size([680.0, win_h])
-            .min_size([520.0, 260.0])
-            .max_height(win_h)
-            .max_width((screen.width() - 20.0).max(520.0))
-            .pivot(egui::Align2::CENTER_CENTER)
-            .default_pos(ctx.content_rect().center())
-            .show(ctx, |ui| {
-                ui.horizontal_top(|ui| {
-                    // the page list, as MPC-HC's tree
-                    ui.vertical(|ui| {
-                        ui.set_width(130.0);
-                        for (p, name) in PAGES {
-                            if ui.selectable_label(dlg.page == *p, *name).clicked() {
-                                dlg.page = *p;
-                                dlg.note = None;
-                                dlg.confirm_reset = false;
-                            }
+        let win = super::dialogs::Win { key: "options", title: "Options", size: egui::Vec2::new(720.0, 500.0), resizable: true, on_top: self.top_now };
+        let closed = super::dialogs::show(ctx, win, |ui| {
+            let page_h = (ui.available_height() - 50.0).max(120.0);
+            ui.horizontal_top(|ui| {
+                // the page list, as MPC-HC's tree
+                ui.vertical(|ui| {
+                    ui.set_width(130.0);
+                    for (p, name) in PAGES {
+                        if ui.selectable_label(dlg.page == *p, *name).clicked() {
+                            dlg.page = *p;
+                            dlg.note = None;
+                            dlg.confirm_reset = false;
                         }
-                    });
-                    ui.separator();
-                    ui.vertical(|ui| {
-                        egui::ScrollArea::vertical().max_height(page_h).min_scrolled_height(page_h).auto_shrink([false, false]).show(ui, |ui| {
-                            self.options_page(ui, &mut dlg);
-                        });
-                        if let Some(n) = &dlg.note {
-                            ui.label(egui::RichText::new(n).weak());
-                        }
-                    });
+                    }
                 });
                 ui.separator();
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Apply").clicked() {
-                        apply = true;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        result = Some(false);
-                    }
-                    if ui.button("  OK  ").clicked() {
-                        result = Some(true);
+                ui.vertical(|ui| {
+                    egui::ScrollArea::vertical().max_height(page_h).min_scrolled_height(page_h).auto_shrink([false, false]).show(ui, |ui| {
+                        self.options_page(ui, &mut dlg);
+                    });
+                    if let Some(n) = &dlg.note {
+                        ui.label(egui::RichText::new(n).weak());
                     }
                 });
             });
+            ui.separator();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Apply").clicked() {
+                    apply = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    result = Some(false);
+                }
+                if ui.button("  OK  ").clicked() {
+                    result = Some(true);
+                }
+            });
+        });
+        if closed {
+            result = result.or(Some(false));
+        }
         if apply || result == Some(true) {
             self.set = dlg.draft.clone();
             self.apply_settings();
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            result = Some(false);
-        }
-        if open && result.is_none() {
+        if result.is_none() {
             self.options = Some(dlg);
         }
     }
@@ -235,20 +222,16 @@ impl Player {
                 ui.checkbox(&mut d.keep_history, "Keep history (Recent Files)");
                 ui.checkbox(&mut d.hide_pointer, "Hide the pointer while playing, in a window too");
                 ui.checkbox(&mut d.title_full_path, "Show the full path in the title bar");
-                let mut r = self.remind.remind;
-                if ui.checkbox(&mut r, "Remind me to check for updates weekly").changed() {
-                    self.remind = remind::set(r);
-                }
                 if ui.button("Check for Updates Now…").clicked() {
                     self.check_updates();
                 }
                 ui.add_space(10.0);
                 ui.strong("Location of settings");
                 let mut p = dlg.portable;
-                let shown = remind::player_dir().map(|d| d.join(remind::PORTABLE_DIR).display().to_string()).unwrap_or_default();
+                let shown = paths::player_dir().map(|d| d.join(paths::PORTABLE_DIR).display().to_string()).unwrap_or_default();
                 if ui.checkbox(&mut p, "In the player's folder (portable)").on_hover_text(shown).changed() {
                     self.set.save();
-                    match remind::set_portable(p) {
+                    match paths::set_portable(p) {
                         Ok(to) => {
                             dlg.portable = p;
                             dlg.note = Some(format!("Settings are now kept in {}. Restart mormiPlayer for every part to use it.", to.display()));
@@ -256,7 +239,7 @@ impl Player {
                         Err(e) => dlg.note = Some(format!("Could not move the settings: {e}")),
                     }
                 }
-                ui.label(egui::RichText::new(format!("Now: {}", remind::config_dir().map(|d| d.display().to_string()).unwrap_or_else(|| "-".into()))).weak());
+                ui.label(egui::RichText::new(format!("Now: {}", paths::config_dir().map(|d| d.display().to_string()).unwrap_or_else(|| "-".into()))).weak());
             }
             Page::Formats => {
                 ui.heading("Formats");
@@ -287,7 +270,7 @@ impl Player {
                     });
                 } else {
                     ui.label("install.sh adds mormiPlayer to the menu and Open With for these types.");
-                    let script = remind::player_dir().map(|d| d.join("install.sh")).filter(|p| p.exists());
+                    let script = paths::player_dir().map(|d| d.join("install.sh")).filter(|p| p.exists());
                     ui.horizontal(|ui| {
                         ui.add_enabled_ui(script.is_some(), |ui| {
                             if ui.button("Add to Open With").clicked() {

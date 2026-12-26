@@ -22,7 +22,7 @@ use eframe::egui;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::{cmdline, remind::config_dir};
+use crate::{cmdline, paths::config_dir};
 
 /// A run's command line, waiting for the UI.
 pub struct Request {

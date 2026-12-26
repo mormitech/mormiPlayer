@@ -33,8 +33,10 @@ src/ui.rs       the MPC-HC window: menu bar, video area, seek bar, toolbar, stat
 src/video.rs    the video area: mpv renders into an offscreen FBO, blitted into the window
 src/mpv.rs      a small libmpv binding, loaded at run time with libloading
 src/updater.rs  Help → Check for Updates (ported from mormiAmp/mormiCommander)
-src/remind.rs   Help → Remind Me to Check Weekly (as mormiView's update_remind.go); the config
-                folder, portable when mormiPlayer-settings/ sits next to the player
+src/paths.rs    the config folder, portable when mormiPlayer-settings/ sits next to the player
+src/menus.rs    File … Help, written once against a small Menu trait, drawn by egui
+src/macmenu.rs  macOS: the same menus in the system menu bar (muda), kept in step with the player
+src/dialogs.rs  dialogs (Open, Go To, Options, messages) in windows of their own (egui viewports)
 src/settings.rs settings.json: Recent Files and every setting, declared once by a macro
 src/options.rs  View → Options: the pages, OK / Cancel / Apply on a copy of the settings
 src/folder.rs   previous/next media file in the folder, natural sort order
@@ -101,8 +103,8 @@ Help → Check for Updates works as in mormiAmp/mormiCommander: it asks the GitH
 newest `v*` release of `mormitech/mormiPlayer` (only GitHub hosts are fetched, redirects checked
 hop by hop), downloads this platform's package, verifies it against the release's
 `SHA256SUMS.txt`, and a detached helper swaps the app once mormiPlayer exits (the .app on macOS,
-the whole `mormiPlayer` folder on Windows and Linux, because libmpv comes with it). Help → Remind
-Me to Check Weekly (off at first) only *asks* once a week; the app never goes online by itself.
+the whole `mormiPlayer` folder on Windows and Linux, because libmpv comes with it). The app never
+goes online by itself.
 
 ## File types and system integration
 
@@ -124,7 +126,7 @@ on a `v*` tag publishes the packages and `SHA256SUMS.txt` as a GitHub release.
 
 ## Testing
 
-* `cargo test`: version compare, update hosts, reminder timing, time format, command-line
+* `cargo test`: version compare, update hosts, time format, macOS menu keys, command-line
   switches, the single-instance request, file URLs, registered formats, the icon.
 * `scripts/smoke-test.sh BINARY`: makes a test clip with ffmpeg (H.264, two audio tracks, an
   embedded and an external subtitle), plays it with `--smoke-test 3 --screenshot`, and prints a

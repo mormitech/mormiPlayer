@@ -1,6 +1,6 @@
 [package]
 name = "mormiplayer"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 description = "mormiPlayer: an MPC-HC style video player built on libmpv"
 license = "GPL-3.0-or-later"
@@ -23,6 +23,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 winresource = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.22", default-features = false }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
 

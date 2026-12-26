@@ -7,7 +7,7 @@ mod folder;
 mod instance;
 mod look;
 mod mpv;
-mod remind;
+mod paths;
 mod settings;
 mod ui;
 mod updater;

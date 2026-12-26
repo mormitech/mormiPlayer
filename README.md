@@ -22,10 +22,11 @@ everything everywhere.
 * Opens from Finder, Explorer and file managers (double-click, Open With), with one player for
   every file opened; MPC-HC's command-line switches (`--add`, `--close`, `--fullscreen`,
   `--start`, `/sub`… see Help → Command Line Switches)
-* Help → Check for Updates downloads, verifies and installs new releases; an optional weekly
-  reminder asks before it checks
+* Help → Check for Updates downloads, verifies and installs new releases (it goes online only
+  when asked)
+* On macOS the menus are in the system menu bar; dialogs open in windows of their own
 
-Status: early (0.7). See [docs/mpc-hc-parity.md](docs/mpc-hc-parity.md) for what is done and
+Status: early (0.8). See [docs/mpc-hc-parity.md](docs/mpc-hc-parity.md) for what is done and
 what is still open, [docs/roadmap.md](docs/roadmap.md) for the order the rest will be done in,
 and [docs/architecture.md](docs/architecture.md) for how it is built.
 

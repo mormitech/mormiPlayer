@@ -15,12 +15,19 @@ use eframe::{
 
 #[path = "options.rs"]
 mod options;
+#[path = "dialogs.rs"]
+mod dialogs;
+#[path = "menus.rs"]
+mod menus;
+#[cfg(target_os = "macos")]
+#[path = "macmenu.rs"]
+mod macmenu;
 
 use crate::{
     cmdline, instance, look,
     folder,
     mpv::{self, Mpv, Track},
-    remind,
+    paths,
     settings::Settings,
     updater,
     video::{Shared, Video},
@@ -52,7 +59,6 @@ const ASPECTS: &[(&str, &str)] = &[("Default (DAR)", "no"), ("4:3", "4:3"), ("5:
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
     Close,
-    CheckNow,
     InstallUpdate,
     OpenReleasePage,
     Trash,
@@ -82,6 +88,26 @@ struct GoTo {
 }
 
 /// Menu shortcut text: MPC-HC's Ctrl/Alt become ⌘/⌥ on macOS.
+/// macOS "natural" scrolling (on by default) turns the wheel's direction around before it
+/// reaches the app, so fingers moving up would turn the volume down. The player wants the hand's
+/// direction: up is louder and forward, as on a mouse wheel without natural scrolling.
+fn wheel_sign() -> f32 {
+    static SIGN: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
+    *SIGN.get_or_init(|| {
+        if !cfg!(target_os = "macos") {
+            return 1.0;
+        }
+        let out = std::process::Command::new("/usr/bin/defaults").args(["read", "-g", "com.apple.swipescrolldirection"]).output();
+        // not set at all means the default, natural scrolling
+        let natural = out.map(|o| !o.status.success() || String::from_utf8_lossy(&o.stdout).trim() != "0").unwrap_or(true);
+        if natural {
+            -1.0
+        } else {
+            1.0
+        }
+    })
+}
+
 fn sc(s: &str) -> String {
     if cfg!(target_os = "macos") {
         s.replace("Ctrl+", "⌘").replace("Alt+", "⌥")
@@ -159,9 +185,7 @@ pub struct Player {
     dialog: Option<Dialog>,
     update_rx: Option<mpsc::Receiver<updater::Msg>>,
     update_pending: Option<updater::Release>,
-    remind: remind::Prefs,
     started: Instant,
-    reminder_done: bool,
     seeking: Option<f64>,
     smoke: Option<f64>,
     smoke_loaded: bool,
@@ -186,6 +210,13 @@ pub struct Player {
     /// when files last came from another start, to gather a multi-file open into one playlist
     last_forward: Option<Instant>,
     options: Option<options::OptionsDlg>,
+    /// a click on the video waiting to see whether a second one makes it a double click
+    pending_click: Option<Instant>,
+    /// the player window is on top now, so its dialogs must be too
+    top_now: bool,
+    /// macOS: the menus in the system menu bar
+    #[cfg(target_os = "macos")]
+    mac_menu: Option<macmenu::MacMenu>,
     /// a file just opened: the per-file Options run once its tracks are known
     loaded_pending: bool,
 }
@@ -210,7 +241,7 @@ impl Player {
         let smoke = args.smoke_test.is_some();
         let settings = if smoke { Settings::default() } else { Settings::load() };
         // playback positions are kept by mpv's watch-later files (MPC-HC: remember file position)
-        let watch_dir = remind::config_dir().map(|d| d.join("positions").to_string_lossy().into_owned()).unwrap_or_default();
+        let watch_dir = paths::config_dir().map(|d| d.join("positions").to_string_lossy().into_owned()).unwrap_or_default();
         let volume = format!("{}", settings.volume);
         // web pages (YouTube and the rest) open through yt-dlp when it is installed (MPC-BE)
         let ytdl_path = find_ytdl().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
@@ -284,9 +315,7 @@ impl Player {
             dialog: None,
             update_rx: None,
             update_pending: None,
-            remind: remind::load(),
             started: Instant::now(),
-            reminder_done: smoke,
             seeking: None,
             smoke: args.smoke_test,
             smoke_loaded: false,
@@ -307,11 +336,17 @@ impl Player {
             close_at_end: false,
             last_forward: None,
             options: None,
+            pending_click: None,
+            top_now: false,
+            #[cfg(target_os = "macos")]
+            mac_menu: Some(macmenu::MacMenu::install(&cc.egui_ctx)),
             loaded_pending: false,
         };
         // for screenshots of the Options pages in a smoke run (scripts/options-shots.sh)
         if smoke {
             if let Ok(page) = std::env::var("MORMIPLAYER_SMOKE_OPTIONS") {
+                // drawn inside the player window so the screenshot shows it, unless asked not to
+                cc.egui_ctx.set_embed_viewports(std::env::var_os("MORMIPLAYER_SMOKE_WINDOWS").is_none());
                 p.open_options(options::page_named(&page));
             }
         }
@@ -638,16 +673,15 @@ impl Player {
     }
 
     fn draw_open(&mut self, ctx: &egui::Context) {
+        let on_top = self.top_now;
         let Some(d) = &mut self.open_dlg else { return };
         let mut ok = false;
         let mut close = false;
         let mut browse = 0;
         let mut height = self.set.web_height;
         let has_ytdl = self.ytdl.is_some();
-        let resp = egui::Modal::new(egui::Id::unique("open")).show(ctx, |ui| {
-            ui.set_min_width(460.0);
-            ui.heading("Open");
-            ui.add_space(6.0);
+        let win = dialogs::Win { key: "open", title: "Open", size: Vec2::new(540.0, 210.0), resizable: false, on_top };
+        let closed = dialogs::show(ctx, win, |ui| {
             egui::Grid::new(egui::Id::unique("open-grid")).num_columns(3).show(ui, |ui| {
                 ui.label("Open:");
                 let t = ui.add(egui::TextEdit::singleline(&mut d.target).desired_width(320.0).hint_text("file or URL"));
@@ -691,7 +725,7 @@ impl Player {
                 }
             });
         });
-        if resp.should_close() {
+        if closed {
             close = true;
         }
         if browse == 1 {
@@ -987,7 +1021,6 @@ impl Player {
         match a {
             Act::Close => self.trash_target = None,
             Act::Trash => self.trash_now(),
-            Act::CheckNow => self.check_updates(),
             Act::OpenReleasePage => {
                 let page = self.update_pending.take().map_or(updater::PAGE.to_string(), |r| r.page);
                 updater::open_page(&page);
@@ -1122,6 +1155,7 @@ impl Player {
         };
         let key = egui::Id::unique("on-top-applied");
         let applied = ctx.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+        self.top_now = want;
         if want != applied {
             ctx.data_mut(|d| d.insert_temp(key, want));
             ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if want { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal }));
@@ -1244,13 +1278,13 @@ impl Player {
     }
 
     fn draw_goto(&mut self, ctx: &egui::Context) {
+        let on_top = self.top_now;
         let Some(g) = &mut self.goto else { return };
         let fps = self.mpv.get_f64("container-fps").unwrap_or(0.0);
         let mut go: Option<f64> = None;
         let mut close = false;
-        let resp = egui::Modal::new(egui::Id::unique("goto")).show(ctx, |ui| {
-            ui.heading("Go To…");
-            ui.add_space(6.0);
+        let win = dialogs::Win { key: "goto", title: "Go To…", size: Vec2::new(440.0, 190.0), resizable: false, on_top };
+        let closed = dialogs::show(ctx, win, |ui| {
             egui::Grid::new(egui::Id::unique("goto-grid")).num_columns(3).show(ui, |ui| {
                 ui.label("Time (hh:mm:ss.ms):");
                 let t = ui.text_edit_singleline(&mut g.time);
@@ -1287,7 +1321,7 @@ impl Player {
                 close = true;
             }
         });
-        if resp.should_close() {
+        if closed {
             close = true;
         }
         if let Some(t) = go {
@@ -1433,8 +1467,13 @@ impl Player {
             .map(|t| serde_json::json!({"id": t.id, "type": t.kind, "label": t.label(), "selected": t.selected}))
             .collect();
         let ok = self.smoke_loaded && !failed && self.st.time > 0.0 && v.stats.frames > 0 && v.stats.error.is_none();
+        #[cfg(target_os = "macos")]
+        let menu_bar = self.mac_menu.as_ref().map(|m| m.titles());
+        #[cfg(not(target_os = "macos"))]
+        let menu_bar: Option<Vec<String>> = None;
         let out = serde_json::json!({
             "ok": ok,
+            "system_menu_bar": menu_bar,
             "version": updater::VERSION,
             "file_loaded": self.smoke_loaded,
             "time_pos": self.st.time,
@@ -1518,7 +1557,7 @@ impl Player {
         if k(Modifiers::NONE, Key::Home) {
             self.cmd(&["seek", "0", "absolute"]);
         }
-        if k(alt, Key::Enter) || k(Modifiers::NONE, Key::F11) {
+        if k(alt, Key::Enter) || k(Modifiers::NONE, Key::F11) || k(Modifiers::NONE, Key::F) {
             self.toggle_fullscreen(ctx);
         }
         if self.fullscreen && k(Modifiers::NONE, Key::Escape) {
@@ -1706,447 +1745,6 @@ impl Player {
 
     // ---------------------------------------------------------------- drawing
 
-    fn menu_bar(&mut self, ui: &mut egui::Ui) {
-        egui::MenuBar::new().ui(ui, |ui| self.all_menus(ui));
-    }
-
-    /// File … Help, shared by the menu bar and the right-click menu (MPC-HC's IDR_POPUP).
-    fn all_menus(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button("File", |ui| self.file_menu(ui));
-        ui.menu_button("View", |ui| self.view_menu(ui));
-        ui.menu_button("Play", |ui| self.play_menu(ui));
-        ui.menu_button("Navigate", |ui| self.navigate_menu(ui));
-        ui.menu_button("Favorites", |ui| {
-            ui.add_enabled(false, egui::Button::new("Add to Favorites…").shortcut_text("Shift+Q"));
-            ui.add_enabled(false, egui::Button::new("Organize Favorites…"));
-        });
-        ui.menu_button("Help", |ui| self.help_menu(ui));
-    }
-
-    fn file_menu(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        let idle = self.st.idle;
-        if ui.add(egui::Button::new("Quick Open File…").shortcut_text(sc("Ctrl+Q"))).clicked() {
-            self.open_dialog();
-        }
-        ui.separator();
-        if ui.add(egui::Button::new("Open File/URL…").shortcut_text(sc("Ctrl+O"))).clicked() {
-            self.open_url_dialog();
-        }
-        if ui.add(egui::Button::new("Open Directory…")).clicked() {
-            self.open_directory();
-        }
-        ui.add_enabled(false, egui::Button::new("Open DVD/BD…").shortcut_text(sc("Ctrl+D")));
-        ui.menu_button("Recent Files", |ui| {
-            if self.set.recent.is_empty() {
-                ui.add_enabled(false, egui::Button::new("(empty)"));
-            }
-            let mut chosen = None;
-            for (i, f) in self.set.recent.iter().enumerate() {
-                let name = Path::new(f).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| f.clone());
-                if ui.button(format!("{} {name}", i + 1)).on_hover_text(f).clicked() {
-                    chosen = Some(PathBuf::from(f));
-                }
-            }
-            if let Some(f) = chosen {
-                self.open(&f);
-            }
-            ui.separator();
-            if ui.add_enabled(!self.set.recent.is_empty(), egui::Button::new("Clear Recent Files")).clicked() {
-                self.set.recent.clear();
-            }
-        });
-        if ui.add_enabled(!idle, egui::Button::new("Close").shortcut_text(sc("Ctrl+C"))).clicked() {
-            self.close_file();
-        }
-        if ui.add_enabled(self.st.path.is_some(), egui::Button::new("Reopen").shortcut_text(sc("Ctrl+E"))).clicked() {
-            self.reopen();
-        }
-        ui.separator();
-        if ui.add_enabled(!idle, egui::Button::new("Save Image…").shortcut_text(sc("Alt+I"))).clicked() {
-            self.save_image_dialog();
-        }
-        if ui.add_enabled(!idle, egui::Button::new("Save Image (Auto)").shortcut_text("F5")).clicked() {
-            self.save_image_auto();
-        }
-        if ui.add_enabled(!idle, egui::Button::new("Copy Image to Clipboard")).clicked() {
-            self.copy_image();
-        }
-        if ui.add(egui::Button::new("Add to Playlist from Clipboard").shortcut_text(sc("Ctrl+V"))).clicked() {
-            self.paste_to_playlist();
-        }
-        ui.separator();
-        ui.menu_button("Subtitles", |ui| {
-            if ui.add_enabled(!idle, egui::Button::new("Load Subtitles…").shortcut_text(sc("Ctrl+L"))).clicked() {
-                self.subtitle_dialog();
-            }
-            let ext = self.st.tracks.iter().any(|t| t.kind == "sub" && t.selected && t.external);
-            if ui.add_enabled(ext, egui::Button::new("Reload Subtitles")).clicked() {
-                self.reload_subtitles();
-            }
-        });
-        if ui.add_enabled(!idle, egui::Button::new("Load Audio…")).clicked() {
-            self.audio_dialog();
-        }
-        ui.separator();
-        if ui.add_enabled(!idle, egui::Button::new("Properties").shortcut_text("Shift+F10")).clicked() {
-            let t = self.properties();
-            self.dialog("Properties", t, &[("OK", Act::Close)]);
-        }
-        let trash_key = if cfg!(target_os = "macos") { "⌘⌫" } else { "Del" };
-        if ui.add_enabled(self.st.path.as_ref().is_some_and(|p| p.is_file()), egui::Button::new("Move to Trash…").shortcut_text(trash_key)).clicked() {
-            self.ask_trash();
-        }
-        if ui.add_enabled(self.st.path.is_some(), egui::Button::new("Open File Location").shortcut_text(sc("Ctrl+Shift+F10"))).clicked() {
-            self.open_location();
-        }
-        ui.separator();
-        if ui.add(egui::Button::new("Exit").shortcut_text(sc("Alt+X"))).clicked() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-    }
-
-    fn view_menu(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        if ui.add(egui::Button::selectable(self.caption, "Caption & Menu").shortcut_text(sc("Ctrl+0"))).clicked() {
-            self.toggle_caption(&ctx);
-        }
-        ui.add(egui::Checkbox::new(&mut self.set.show_seek, "Seek Bar"));
-        ui.add(egui::Checkbox::new(&mut self.set.show_controls, "Controls"));
-        ui.add(egui::Checkbox::new(&mut self.set.show_status, "Status"));
-        ui.add(egui::Checkbox::new(&mut self.set.show_playlist, "Playlist"));
-        ui.separator();
-        ui.add(egui::Checkbox::new(&mut self.set.remaining_time, "Remaining Time"));
-        ui.add(egui::Checkbox::new(&mut self.set.show_ms, "Show Milliseconds"));
-        ui.add(egui::Checkbox::new(&mut self.set.hide_pointer, "Hide Pointer While Playing"));
-        ui.separator();
-        if ui.add(egui::Button::new("Options…").shortcut_text(if cfg!(target_os = "macos") { "O, ⌘," } else { "O" })).clicked() {
-            self.open_options(None);
-        }
-        ui.separator();
-        if ui.add(egui::Button::new("Full Screen").shortcut_text(sc("Alt+Enter"))).clicked() {
-            self.toggle_fullscreen(&ctx);
-        }
-        ui.menu_button("Zoom", |ui| {
-            for (label, f, key) in [("25%", 0.25, "Alt+`"), ("50%", 0.5, "Alt+1"), ("100%", 1.0, "Alt+2"), ("200%", 2.0, "Alt+3")] {
-                if ui.add(egui::Button::new(label).shortcut_text(sc(key))).clicked() {
-                    self.zoom(&ctx, f);
-                }
-            }
-            if ui.add(egui::Button::new("Auto Fit").shortcut_text(sc("Alt+4"))).clicked() {
-                self.auto_fit(&ctx, false);
-            }
-            if ui.add(egui::Button::new("Auto Fit (Larger Only)").shortcut_text(sc("Alt+5"))).clicked() {
-                self.auto_fit(&ctx, true);
-            }
-        });
-        ui.menu_button("Video Frame", |ui| {
-            for (label, aspect, panscan) in [("Normal Size", true, 0.0), ("Stretch To Window", false, 0.0), ("Touch Window From Inside", true, 0.0), ("Touch Window From Outside", true, 1.0)] {
-                if ui.button(label).clicked() {
-                    self.mpv.set_flag("keepaspect", aspect);
-                    self.mpv.set_f64("panscan", panscan);
-                    self.set_osd(label);
-                }
-            }
-            ui.separator();
-            ui.menu_button("Aspect Ratio", |ui| {
-                for (label, v) in ASPECTS {
-                    if ui.button(*label).clicked() {
-                        self.mpv.set_str("video-aspect-override", v);
-                        self.set_osd(format!("Aspect ratio: {label}"));
-                    }
-                }
-                ui.separator();
-                if ui.button("Next Preset").clicked() {
-                    self.next_aspect();
-                }
-            });
-            if ui.button("Rotate Clockwise").clicked() {
-                self.cmd(&["cycle-values", "video-rotate", "90", "180", "270", "0"]);
-            }
-            if ui.button("Reset").clicked() {
-                self.mpv.set_str("video-aspect-override", "no");
-                self.mpv.set_str("video-rotate", "0");
-                self.mpv.set_flag("keepaspect", true);
-                self.mpv.set_f64("panscan", 0.0);
-            }
-        });
-        ui.separator();
-        ui.menu_button("On Top", |ui| {
-            for (label, v) in [("Default", OnTop::Default), ("Always", OnTop::Always), ("While Playing", OnTop::WhilePlaying), ("While Playing Video", OnTop::WhilePlayingVideo)] {
-                let key = if v == OnTop::Always { sc("Ctrl+A") } else { String::new() };
-                if ui.add(egui::Button::selectable(self.on_top == v, label).shortcut_text(key)).clicked() {
-                    self.on_top = v;
-                }
-            }
-        });
-    }
-
-    fn play_menu(&mut self, ui: &mut egui::Ui) {
-        let idle = self.st.idle;
-        if ui.add(egui::Button::new(if self.st.paused || idle { "Play" } else { "Pause" }).shortcut_text("Space")).clicked() {
-            self.play_pause();
-        }
-        if ui.add_enabled(!idle, egui::Button::new("Stop").shortcut_text(".")).clicked() {
-            self.stop();
-        }
-        if ui.add_enabled(!idle, egui::Button::new("Frame Step").shortcut_text(sc("Ctrl+Right"))).clicked() {
-            self.cmd(&["frame-step"]);
-        }
-        if ui.add_enabled(!idle, egui::Button::new("Frame Step Back").shortcut_text(sc("Ctrl+Left"))).clicked() {
-            self.cmd(&["frame-back-step"]);
-        }
-        ui.menu_button("Repeat", |ui| {
-            let file = self.mpv.get_str("loop-file").is_some_and(|s| s != "no");
-            let list = self.mpv.get_str("loop-playlist").is_some_and(|s| s != "no");
-            if ui.add(egui::Button::selectable(file || list, "Forever")).clicked() {
-                if file || list {
-                    self.mpv.set_str("loop-file", "no");
-                    self.mpv.set_str("loop-playlist", "no");
-                } else {
-                    self.mpv.set_str("loop-file", "inf");
-                }
-            }
-            ui.separator();
-            if ui.radio(file, "File").clicked() {
-                self.mpv.set_str("loop-playlist", "no");
-                self.mpv.set_str("loop-file", "inf");
-            }
-            if ui.radio(list, "Playlist").clicked() {
-                self.mpv.set_str("loop-file", "no");
-                self.mpv.set_str("loop-playlist", "inf");
-            }
-            ui.separator();
-            if ui.add_enabled(!idle, egui::Button::new("A-B (Reset)")).clicked() {
-                self.ab_reset();
-            }
-            if ui.add_enabled(!idle, egui::Button::new("A-B (Mark A)").shortcut_text("[")).clicked() {
-                self.ab_mark(true);
-            }
-            if ui.add_enabled(!idle, egui::Button::new("A-B (Mark B)").shortcut_text("]")).clicked() {
-                self.ab_mark(false);
-            }
-        });
-        ui.separator();
-        ui.menu_button("Playback Rate", |ui| {
-            for &r in RATES {
-                if ui.radio((self.st.speed - r).abs() < 1e-6, format!("{r:.2} x")).clicked() {
-                    self.set_speed(r);
-                }
-            }
-            ui.separator();
-            let src = self.mpv.get_f64("container-fps").unwrap_or(0.0);
-            ui.add_enabled_ui(src > 0.0, |ui| {
-                for fps in [23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0] {
-                    if ui.button(format!("Play at {fps} fps")).on_hover_text(format!("source: {src:.3} fps")).clicked() {
-                        self.rate_for_fps(fps);
-                    }
-                }
-            });
-        });
-        if ui.add(egui::Button::new("Decrease Rate").shortcut_text(sc("Ctrl+Down"))).clicked() {
-            self.step_rate(false);
-        }
-        if ui.add(egui::Button::new("Increase Rate").shortcut_text(sc("Ctrl+Up"))).clicked() {
-            self.step_rate(true);
-        }
-        if ui.add(egui::Button::new("Reset Rate").shortcut_text(sc("Ctrl+R"))).clicked() {
-            self.set_speed(1.0);
-        }
-        ui.separator();
-        ui.menu_button("Audio Track", |ui| self.track_menu(ui, "audio"));
-        ui.menu_button("Subtitle Track", |ui| self.track_menu(ui, "sub"));
-        ui.menu_button("Secondary Subtitle Track", |ui| self.secondary_sub_menu(ui));
-        ui.menu_button("Video Track", |ui| self.track_menu(ui, "video"));
-        ui.separator();
-        ui.menu_button("Volume", |ui| {
-            if ui.add(egui::Button::new("Up").shortcut_text("Up")).clicked() {
-                self.set_volume(self.st.volume + 5.0);
-            }
-            if ui.add(egui::Button::new("Down").shortcut_text("Down")).clicked() {
-                self.set_volume(self.st.volume - 5.0);
-            }
-            if ui.add(egui::Button::new(if self.st.mute { "Unmute" } else { "Mute" }).shortcut_text(sc("Ctrl+M"))).clicked() {
-                self.toggle_mute();
-            }
-            ui.separator();
-            if ui.add(egui::Button::selectable(self.set.normalize, "Normalize")).clicked() {
-                self.toggle_normalize();
-            }
-            if ui.add(egui::Button::new("Boost to 150%")).clicked() {
-                self.mpv.set_f64("volume", 150.0);
-                self.set_osd("Volume: 150%");
-            }
-        });
-        ui.menu_button("After Playback", |ui| {
-            for (label, v) in [("Do Nothing", "nothing"), ("Play Next File in the Folder", "next"), ("Exit", "exit")] {
-                if ui.radio(self.set.after_playback == v, label).clicked() {
-                    self.set.after_playback = v.into();
-                }
-            }
-        });
-    }
-
-    fn navigate_menu(&mut self, ui: &mut egui::Ui) {
-        let idle = self.st.idle;
-        if ui.add_enabled(!idle, egui::Button::new("Previous").shortcut_text("PgUp")).clicked() {
-            self.skip(false);
-        }
-        if ui.add_enabled(!idle, egui::Button::new("Next").shortcut_text("PgDn")).clicked() {
-            self.skip(true);
-        }
-        if ui.add_enabled(self.st.path.is_some(), egui::Button::new("Previous File").shortcut_text(sc("Ctrl+PgUp"))).clicked() {
-            self.next_file(false);
-        }
-        if ui.add_enabled(self.st.path.is_some(), egui::Button::new("Next File").shortcut_text(sc("Ctrl+PgDn"))).clicked() {
-            self.next_file(true);
-        }
-        if ui.add_enabled(!idle, egui::Button::new("Go To…").shortcut_text(sc("Ctrl+G"))).clicked() {
-            self.open_goto();
-        }
-        ui.add_enabled_ui(!idle, |ui| {
-            ui.menu_button("Jump", |ui| {
-                for (label, d, key) in [
-                    ("Forward (small)", self.jump(Jump::Small), ""),
-                    ("Backward (small)", -self.jump(Jump::Small), ""),
-                    ("Forward (medium)", self.jump(Jump::Medium), "Right"),
-                    ("Backward (medium)", -self.jump(Jump::Medium), "Left"),
-                    ("Forward (large)", self.jump(Jump::Large), ""),
-                    ("Backward (large)", -self.jump(Jump::Large), ""),
-                ] {
-                    if ui.add(egui::Button::new(label).shortcut_text(key)).clicked() {
-                        self.seek_rel(d, false);
-                    }
-                }
-                ui.separator();
-                if ui.add(egui::Button::new("Next Keyframe").shortcut_text("Shift+Right")).clicked() {
-                    self.keyframe_step(true);
-                }
-                if ui.add(egui::Button::new("Previous Keyframe").shortcut_text("Shift+Left")).clicked() {
-                    self.keyframe_step(false);
-                }
-                ui.separator();
-                if ui.add(egui::Button::new("Jump to Beginning").shortcut_text("Home")).clicked() {
-                    self.cmd(&["seek", "0", "absolute"]);
-                }
-            });
-        });
-        ui.separator();
-        ui.menu_button("Chapters", |ui| {
-            let n = self.mpv.get_i64("chapter-list/count").unwrap_or(0);
-            if n == 0 {
-                ui.add_enabled(false, egui::Button::new("No chapters"));
-            }
-            let cur = self.mpv.get_i64("chapter").unwrap_or(-1);
-            for i in 0..n {
-                let t = self.mpv.get_f64(&format!("chapter-list/{i}/time")).unwrap_or(0.0);
-                let title = self.mpv.get_str(&format!("chapter-list/{i}/title")).unwrap_or_else(|| format!("Chapter {}", i + 1));
-                if ui.radio(cur == i, format!("{}  {title}", fmt_time(t))).clicked() {
-                    self.mpv.set_str("chapter", &i.to_string());
-                }
-            }
-        });
-    }
-
-    fn help_menu(&mut self, ui: &mut egui::Ui) {
-        if ui.button("Home Page").clicked() {
-            updater::open_page("https://github.com/mormitech/mormiPlayer");
-        }
-        if ui.button("Check for Updates…").clicked() {
-            self.check_updates();
-        }
-        let mut r = self.remind.remind;
-        if ui.checkbox(&mut r, "Remind Me to Check Weekly").changed() {
-            self.remind = remind::set(r);
-        }
-        ui.separator();
-        if ui.button("Command Line Switches…").clicked() {
-            self.dialog("Command Line Switches", cmdline::HELP, &[("OK", Act::Close)]);
-        }
-        if ui.button("About mormiPlayer").clicked() {
-            self.dialog(
-                "About mormiPlayer",
-                format!(
-                    "mormiPlayer {}\n\nAn open-source video player for Linux, macOS and Windows that carries on\nMPC-HC (Media Player Classic - Home Cinema).\n\nPlayback by libmpv and FFmpeg. GPL-3.0-or-later.\n\n{}",
-                    updater::VERSION,
-                    self.mpv.get_str("mpv-version").unwrap_or_default()
-                ),
-                &[("OK", Act::Close)],
-            );
-        }
-    }
-
-    fn secondary_sub_menu(&mut self, ui: &mut egui::Ui) {
-        let subs: Vec<Track> = self.st.tracks.iter().filter(|t| t.kind == "sub").cloned().collect();
-        let cur = self.mpv.get_i64("secondary-sid");
-        if ui.radio(cur.is_none(), "Off").clicked() {
-            self.mpv.set_str("secondary-sid", "no");
-        }
-        for t in subs {
-            if ui.radio(cur == Some(t.id), t.label()).clicked() {
-                self.mpv.set_str("secondary-sid", &t.id.to_string());
-            }
-        }
-    }
-
-    fn track_menu(&mut self, ui: &mut egui::Ui, kind: &str) {
-        let list: Vec<Track> = self.st.tracks.iter().filter(|t| t.kind == kind).cloned().collect();
-        if kind == "sub" {
-            let none_sel = !list.iter().any(|t| t.selected);
-            if ui.radio(none_sel, "Off").clicked() {
-                self.select_track("sub", None);
-            }
-        }
-        if list.is_empty() && kind != "sub" {
-            ui.add_enabled(false, egui::Button::new("No tracks"));
-        }
-        let audio_extra = kind == "audio";
-        if kind == "video" && list.len() > 1 {
-            ui.separator();
-            if ui.button("Next Video Stream").clicked() {
-                self.cycle_track("video", true);
-            }
-            if ui.button("Previous Video Stream").clicked() {
-                self.cycle_track("video", false);
-            }
-        }
-        for t in list {
-            if ui.radio(t.selected, t.label()).clicked() {
-                self.select_track(kind, Some(t.id));
-            }
-        }
-        if kind == "sub" {
-            ui.separator();
-            let mut v = self.st.sub_visible;
-            if ui.checkbox(&mut v, "Show Subtitles").changed() {
-                self.mpv.set_flag("sub-visibility", v);
-            }
-            if ui.add_enabled(!self.st.idle, egui::Button::new("Load Subtitles…")).clicked() {
-                self.subtitle_dialog();
-            }
-            ui.checkbox(&mut self.set.sub_to_clipboard, "Copy Lines to Clipboard");
-            let mut forced = self.mpv.get_flag("sub-forced-events-only").unwrap_or(false);
-            if ui.checkbox(&mut forced, "Forced Only").changed() {
-                self.toggle_forced_only();
-            }
-            let ext = self.st.tracks.iter().any(|t| t.kind == "sub" && t.selected && t.external);
-            if ui.add_enabled(ext, egui::Button::new("Reload")).clicked() {
-                self.reload_subtitles();
-            }
-            let mut ov = self.mpv.get_str("sub-ass-override").is_some_and(|s| s == "force");
-            if ui.checkbox(&mut ov, "Override All Styles").changed() {
-                self.mpv.set_str("sub-ass-override", if ov { "force" } else { "yes" });
-            }
-            ui.label(format!("Delay: {:.0} ms  (F1 / F2)", self.st.sub_delay * 1000.0));
-        }
-        if audio_extra {
-            ui.separator();
-            if ui.add_enabled(!self.st.idle, egui::Button::new("Load Audio…")).clicked() {
-                self.audio_dialog();
-            }
-        }
-    }
-
     fn properties(&self) -> String {
         let g = |p: &str| self.mpv.get_str(p).unwrap_or_else(|| "-".into());
         format!(
@@ -2251,7 +1849,7 @@ impl Player {
                         let w = &mut ui.style_mut().visuals.widgets;
                         w.inactive.weak_bg_fill = Color32::TRANSPARENT;
                         w.inactive.bg_stroke = egui::Stroke::NONE;
-                        ui.menu_button(text, |ui| self.track_menu(ui, kind))
+                        ui.menu_button(text, |ui| self.track_menu(&mut menus::EguiMenu(ui), kind))
                     })
                     .inner;
                 r.response.on_hover_text(format!("{tip}: {n} track{}", if n == 1 { "" } else { "s" }));
@@ -2291,7 +1889,7 @@ impl Player {
             }
         }
         if resp.hovered() {
-            let d: f32 = ui.input(|i| i.raw.events.iter().filter_map(|e| if let egui::Event::MouseWheel { delta, .. } = e { Some(delta.y) } else { None }).sum());
+            let d: f32 = wheel_sign() * ui.input(|i| i.raw.events.iter().filter_map(|e| if let egui::Event::MouseWheel { delta, .. } = e { Some(delta.y) } else { None }).sum::<f32>());
             if d != 0.0 {
                 self.set_volume(self.st.volume + d.signum() as f64 * 5.0);
             }
@@ -2378,13 +1976,29 @@ impl Player {
             }
         }
 
-        // Options → Mouse
+        // Options → Mouse. A click waits until it cannot be the first half of a double click,
+        // so a double click only toggles full screen and does not also pause and play.
         if resp.double_clicked() {
+            self.pending_click = None;
             let a = self.set.mouse_double.clone();
             self.mouse_action(&ctx, &a);
         } else if resp.clicked() && !self.st.idle {
-            let a = self.set.mouse_click.clone();
-            self.mouse_action(&ctx, &a);
+            if self.set.mouse_double == "none" {
+                let a = self.set.mouse_click.clone();
+                self.mouse_action(&ctx, &a);
+            } else {
+                self.pending_click = Some(Instant::now());
+            }
+        }
+        if let Some(t) = self.pending_click {
+            let wait = Duration::from_secs_f64(ctx.options(|o| o.input_options.max_double_click_delay));
+            if t.elapsed() >= wait {
+                self.pending_click = None;
+                let a = self.set.mouse_click.clone();
+                self.mouse_action(&ctx, &a);
+            } else {
+                ctx.request_repaint_after(wait - t.elapsed());
+            }
         }
         if resp.middle_clicked() {
             let a = self.set.mouse_middle.clone();
@@ -2406,8 +2020,8 @@ impl Player {
                 }
             }
         }
-        // with Caption & Menu hidden the video is the handle to move the window
-        if resp.drag_started_by(egui::PointerButton::Primary) && !self.caption && !self.fullscreen {
+        // dragging the picture moves the window (MPC-HC does it with the title bar shown too)
+        if resp.drag_started_by(egui::PointerButton::Primary) && !self.fullscreen {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
         // right-click: the whole menu, as MPC-HC's IDR_POPUP
@@ -2420,7 +2034,7 @@ impl Player {
                 self.toggle_fullscreen(&c);
             }
             ui.separator();
-            self.all_menus(ui);
+            self.all_menus(&mut menus::EguiMenu(ui));
         });
         if resp.hovered() {
             // one volume step per wheel notch (Ctrl+wheel: large jump, as MPC-HC)
@@ -2431,8 +2045,8 @@ impl Player {
                     .iter()
                     .filter_map(|e| match e {
                         egui::Event::MouseWheel { delta, unit, .. } => Some(match unit {
-                            egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => delta.y.signum(),
-                            egui::MouseWheelUnit::Point => delta.y / 40.0,
+                            egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => wheel_sign() * delta.y.signum(),
+                            egui::MouseWheelUnit::Point => wheel_sign() * delta.y / 40.0,
                         }),
                         _ => None,
                     })
@@ -2476,13 +2090,13 @@ impl Player {
     }
 
     fn draw_dialog(&mut self, ctx: &egui::Context) {
+        let on_top = self.top_now;
         let Some(d) = &self.dialog else { return };
         let mut chosen = None;
-        let resp = egui::Modal::new(egui::Id::unique("dialog")).show(ctx, |ui| {
-            ui.set_max_width(460.0);
-            ui.heading(&d.title);
-            ui.add_space(6.0);
-            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| ui.label(&d.text));
+        let win = dialogs::Win { key: "message", title: &d.title, size: dialogs::message_size(&d.text), resizable: true, on_top };
+        let closed = dialogs::show(ctx, win, |ui| {
+            let h = (ui.available_height() - 40.0).max(60.0);
+            egui::ScrollArea::vertical().max_height(h).auto_shrink([false, true]).show(ui, |ui| ui.label(&d.text));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 for (label, act) in &d.buttons {
@@ -2492,7 +2106,7 @@ impl Player {
                 }
             });
         });
-        if resp.should_close() && chosen.is_none() {
+        if closed && chosen.is_none() {
             chosen = Some(Act::Close);
         }
         if let Some(a) = chosen {
@@ -2540,22 +2154,9 @@ impl eframe::App for Player {
             self.saved = self.set.clone();
             self.set.save();
         }
-        if !self.reminder_done && self.started.elapsed() > Duration::from_secs(2) {
-            self.reminder_done = true;
-            let mut p = remind::load();
-            if remind::due(p, remind::now()) {
-                p.asked = remind::now();
-                remind::save(p);
-                self.dialog(
-                    "Check for Updates",
-                    "mormiPlayer does not go online by itself. Ask GitHub now whether there is a newer version?",
-                    &[("Check Now", Act::CheckNow), ("Not Now", Act::Close)],
-                );
-            }
-        } else if !self.reminder_done {
-            ctx.request_repaint_after(Duration::from_secs(2));
-        }
         self.dropped_files(&ctx);
+        #[cfg(target_os = "macos")]
+        self.native_menu(&ctx);
         self.shortcuts(&ctx);
 
         let title = match &self.st.title {
@@ -2577,7 +2178,8 @@ impl eframe::App for Player {
             let r = i.content_rect();
             i.pointer.hover_pos().map_or((false, false), |p| (p.y < r.top() + 40.0, p.y > r.bottom() - 90.0))
         });
-        let show_menu = (!self.fullscreen && self.caption) || (self.fullscreen && near_top);
+        // on macOS the menus are in the system menu bar
+        let show_menu = !cfg!(target_os = "macos") && ((!self.fullscreen && self.caption) || (self.fullscreen && near_top));
         let show_bottom = !self.fullscreen || near_bottom;
 
         if show_menu {

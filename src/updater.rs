@@ -1,5 +1,5 @@
 //! Help → Check for Updates, ported from mormiAmp/mormiCommander/mormiView. The app never contacts
-//! GitHub on its own: the user starts the check, or answers "Check now" to the weekly reminder.
+//! GitHub on its own: only when the user starts the check.
 //! It looks for the newest `v*` release, downloads the package for this platform, verifies it
 //! against SHA256SUMS.txt and swaps the app with a small helper script once mormiPlayer exits.
 //!

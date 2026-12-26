@@ -7,7 +7,7 @@ use std::{fs, path::PathBuf};
 
 use serde_json::{json, Map, Value};
 
-use crate::remind::config_dir;
+use crate::paths::config_dir;
 
 pub const MAX_RECENT: usize = 20;
 
