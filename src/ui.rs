@@ -25,6 +25,8 @@ mod keys;
 mod playlist;
 #[path = "history.rs"]
 mod history;
+#[path = "preview.rs"]
+mod preview;
 #[cfg(target_os = "macos")]
 #[path = "macmenu.rs"]
 mod macmenu;
@@ -226,6 +228,10 @@ pub struct Player {
     history_dlg: Option<history::HistoryDlg>,
     /// the path last put in the history, so a file is added once when it starts
     history_last: String,
+    /// the seek bar's preview picture, started the first time it is wanted
+    preview: Option<preview::Preview>,
+    /// the chapters of the playing file: (start, title), and the path they belong to
+    chapters: (String, Vec<(f64, String)>),
     /// the next open() is one of several files given together: no folder around it
     no_folder_once: bool,
     /// when the playback position was last written (see housekeeping)
@@ -372,6 +378,8 @@ impl Player {
             history: history::History::load(),
             history_dlg: None,
             history_last: String::new(),
+            preview: None,
+            chapters: (String::new(), Vec::new()),
             no_folder_once: false,
             position_saved: Instant::now(),
             was_paused: false,
@@ -1529,6 +1537,8 @@ impl Player {
             "cached_ahead": self.st.cached_ahead,
             "avsync": self.mpv.get_f64("avsync"),
             "frame_drops": self.mpv.get_i64("frame-drop-count"),
+            "preview": self.preview.as_ref().and_then(|p| p.shown.as_ref()).map(|(_, t, tex)| serde_json::json!({"time": t, "size": tex.resolution()})),
+            "chapters": self.chapters.1.len(),
             "playlist_count": self.mpv.get_i64("playlist-count"),
             "playlist_pos": self.mpv.get_i64("playlist-pos"),
         });
@@ -1603,12 +1613,33 @@ impl Player {
                 p.rect_filled(egui::Rect::from_min_max(egui::pos2(x, track.top()), egui::pos2(x2, track.bottom())), 2.0, look::SEEK_CACHE);
             }
             p.rect_filled(fill, 2.0, look::SEEK_FILL);
+            // chapter marks (MPC-HC): a small notch at each chapter's start
+            self.load_chapters();
+            let tick = Color32::from_rgb(0xd8, 0xdb, 0xe0);
+            for (ct, _) in &self.chapters.1 {
+                if *ct > 0.0 {
+                    let cx = track.left() + (ct / dur).clamp(0.0, 1.0) as f32 * track.width();
+                    p.vline(cx, egui::Rangef::new(track.top() - 2.0, track.bottom() + 2.0), egui::Stroke::new(1.0, tick));
+                }
+            }
             let thumb = egui::Rect::from_center_size(egui::pos2(x, rect.center().y), Vec2::new(6.0, h - 4.0));
             p.rect_filled(thumb, 2.0, if resp.hovered() || resp.dragged() { look::ICON_HOVER } else { look::ICON });
+            // a smoke run can show the preview at the middle without a pointer
+            if self.smoke.is_some() && std::env::var_os("MORMIPLAYER_SMOKE_PREVIEW").is_some() {
+                self.seek_preview(ui, rect, track.center().x, dur / 2.0, &fmt_time(dur / 2.0));
+            }
             if let Some(pos) = resp.interact_pointer_pos().or(resp.hover_pos()) {
                 let t = ((pos.x - track.left()) / track.width()).clamp(0.0, 1.0) as f64 * dur;
                 if resp.hovered() || resp.dragged() {
-                    resp.clone().on_hover_text_at_pointer(fmt_time(t));
+                    // the chapter under the pointer, by its name
+                    let chapter = self.chapters.1.iter().rev().find(|(ct, _)| *ct <= t).map(|(_, n)| n.clone()).filter(|n| !n.is_empty());
+                    let label = match chapter {
+                        Some(c) => format!("{}  {c}", fmt_time(t)),
+                        None => fmt_time(t),
+                    };
+                    if !self.seek_preview(ui, rect, pos.x, t, &label) {
+                        resp.clone().on_hover_text_at_pointer(label);
+                    }
                 }
                 if resp.dragged() || resp.drag_started() {
                     self.seeking = Some(t);
@@ -1622,6 +1653,58 @@ impl Player {
                 }
             }
         }
+    }
+
+    /// The chapters of the playing file, read again when the file or their count changes.
+    fn load_chapters(&mut self) {
+        let path = self.mpv.get_str("path").unwrap_or_default();
+        let n = self.mpv.get_i64("chapter-list/count").unwrap_or(0).max(0) as usize;
+        if path == self.chapters.0 && n == self.chapters.1.len() {
+            return;
+        }
+        let list = (0..n)
+            .filter_map(|i| {
+                let t = self.mpv.get_f64(&format!("chapter-list/{i}/time"))?;
+                Some((t, self.mpv.get_str(&format!("chapter-list/{i}/title")).unwrap_or_default()))
+            })
+            .collect();
+        self.chapters = (path, list);
+    }
+
+    /// Draws the preview picture above the seek bar at `x`, with `label` under it. False when there
+    /// is no picture to show (turned off, not a local video, or not made yet).
+    fn seek_preview(&mut self, ui: &egui::Ui, bar: egui::Rect, x: f32, t: f64, label: &str) -> bool {
+        if !self.set.seek_preview || self.st.network || self.st.width <= 0 || self.smoke.is_some() && std::env::var_os("MORMIPLAYER_SMOKE_PREVIEW").is_none() {
+            return false;
+        }
+        let Some(path) = self.mpv.get_str("path").filter(|p| !p.contains("://")) else { return false };
+        let ctx = ui.ctx().clone();
+        let pv = self.preview.get_or_insert_with(|| preview::Preview::start(&ctx));
+        // ask in small steps, so a slow pointer does not ask for every pixel
+        let step = (self.st.duration / 400.0).max(0.5);
+        pv.ask(&path, (t / step).round() * step);
+        pv.poll(&ctx);
+        let Some((p, _, tex)) = &pv.shown else { return false };
+        if *p != path {
+            return false;
+        }
+        let size = tex.resolution_vec2();
+        let screen = ctx.content_rect();
+        let w = size.x + 8.0;
+        let left = (x - w / 2.0).clamp(screen.left() + 2.0, screen.right() - w - 2.0);
+        let top = bar.top() - size.y - 30.0;
+        let tex = tex.clone();
+        egui::Area::new(egui::Id::unique("mormiplayer-seek-preview"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(egui::pos2(left, top))
+            .interactable(false)
+            .show(&ctx, |ui| {
+                egui::Frame::popup(ui.style()).inner_margin(egui::Margin::same(4)).show(ui, |ui| {
+                    ui.image((tex.id(), size));
+                    ui.vertical_centered(|ui| ui.label(label));
+                });
+            });
+        true
     }
 
     /// MPC-BE's toolbar: Play/Pause, Stop, Previous, Next, Frame Step, Open; the AUD and SUB
@@ -2217,7 +2300,7 @@ pub fn app_icon() -> Option<egui::IconData> {
     Some(egui::IconData { rgba, width: w as u32, height: h as u32 })
 }
 
-fn read_png(path: &Path) -> Result<(usize, usize, Vec<u8>), String> {
+pub(crate) fn read_png(path: &Path) -> Result<(usize, usize, Vec<u8>), String> {
     let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
     decode_png(std::io::BufReader::new(f))
 }

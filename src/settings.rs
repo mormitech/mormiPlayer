@@ -106,6 +106,8 @@ settings! {
     remaining_time: bool = false,
     /// status bar shows milliseconds (MPC-BE)
     show_ms: bool = false,
+    /// a picture of the video at the time under the pointer, over the seek bar (MPC-HC)
+    seek_preview: bool = true,
 
     // Options → Player
     /// one player for every file opened (MPC-HC "Use the same player for each media file")

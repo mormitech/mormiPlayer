@@ -23,7 +23,7 @@ mpv but were not exercised by hand.
 | Video area, letterboxed, black | libmpv render API (verified) | ✅ | |
 | Logo when nothing is open | text prompt | 🟡 | #2 |
 | Seek bar: click/drag, time tooltip | keyframe seek while dragging, exact on release | ✅ | |
-| Seek bar preview thumbnail, chapter marks | — | ⬜ | #12 |
+| Seek bar preview thumbnail, chapter marks | a picture of the time under the pointer (local files; a hidden second mpv), chapter notches, the chapter name with the time; Options → Tweaks | ✅ | #12 |
 | Toolbar: Play, Pause, Stop, Prev, Rewind, Forward, Next, Frame Step, volume, mute | drawn shapes | 🟡 | #3 (MPC-HC images) |
 | Status bar: state, rate, time / duration | ✅ | ✅ | |
 | Caption & Menu (Ctrl+0) | hides menu bar and title bar; dragging the video moves the window, with or without them | ✅ | #5 |
@@ -202,4 +202,4 @@ with MPC-HC's. These features exist only in MPC-BE and are labelled
 | HDR / Dolby Vision output, tone mapping | ⬜ | #104 |
 | Next/previous video stream (Video Track menu) | ✅ | #105 |
 | Portable settings | ⬜ | #106 |
-| Seek preview, dark theme options, extra After Playback actions, media controls, subtitle preferences | ⬜ | notes on #12, #13, #56, #79, #60 |
+| Dark theme options, extra After Playback actions, media controls, subtitle preferences | ⬜ | notes on #13, #56, #79, #60 |

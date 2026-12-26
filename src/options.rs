@@ -366,6 +366,8 @@ impl Player {
             }
             Page::Tweaks => {
                 ui.heading("Tweaks");
+                ui.checkbox(&mut d.seek_preview, "Show a preview picture over the seek bar");
+                ui.add_space(6.0);
                 ui.strong("Jump distances");
                 grid("jumps").show(ui, |ui| {
                     ui.label("Small");

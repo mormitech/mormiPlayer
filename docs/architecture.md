@@ -40,6 +40,7 @@ src/dialogs.rs  dialogs (Open, Go To, Options, messages) in windows of their own
 src/keys.rs     the commands, their default keys and the user's own (Options → Keys)
 src/playlist.rs the playlist panel: search, sort, randomize/restore, clipboard, drag to reorder
 src/history.rs  File → History: history.json, each file's saved position, the window
+src/preview.rs  the seek bar's preview picture: a hidden second mpv in a thread, small screenshots
 src/settings.rs settings.json: Recent Files and every setting, declared once by a macro
 src/options.rs  View → Options: the pages, OK / Cancel / Apply on a copy of the settings
 src/folder.rs   previous/next media file in the folder, natural sort order
