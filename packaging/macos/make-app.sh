@@ -69,6 +69,22 @@ done
 [ $bad = 0 ] || exit 1
 
 # --- Info.plist ----------------------------------------------------------------------------
+cp packaging/icon/mormiplayer.icns "$APP/Contents/Resources/mormiplayer.icns"
+# the document types Finder offers mormiPlayer for (Open With, double-click once chosen as
+# the default), one entry per kind, from packaging/formats.tsv
+doc_type() { # $1 = kind, $2 = name, $3 = content types
+  echo "    <dict>"
+  echo "      <key>CFBundleTypeName</key><string>$2</string>"
+  echo "      <key>CFBundleTypeRole</key><string>Viewer</string>"
+  echo "      <key>LSHandlerRank</key><string>Alternate</string>"
+  echo "      <key>LSItemContentTypes</key><array>"
+  for t in $3; do echo "        <string>$t</string>"; done
+  echo "      </array>"
+  echo "      <key>CFBundleTypeExtensions</key><array>"
+  awk -F'\t' -v k="$1" '!/^#/ && $2==k {print "        <string>"$1"</string>"}' packaging/formats.tsv
+  echo "      </array>"
+  echo "    </dict>"
+}
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -77,21 +93,21 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>mormiPlayer</string>
   <key>CFBundleIdentifier</key><string>com.mormitech.mormiplayer</string>
   <key>CFBundleExecutable</key><string>mormiplayer</string>
+  <key>CFBundleIconFile</key><string>mormiplayer</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.entertainment</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>CFBundleDocumentTypes</key><array><dict>
-    <key>CFBundleTypeName</key><string>Video</string>
-    <key>CFBundleTypeRole</key><string>Viewer</string>
-    <key>LSItemContentTypes</key><array><string>public.movie</string><string>public.audiovisual-content</string></array>
-    <key>CFBundleTypeExtensions</key><array>
-$(for e in mkv mp4 m4v avi mov webm ts m2ts mts mpg mpeg vob ogv ogm flv wmv asf 3gp divx rmvb; do echo "      <string>$e</string>"; done)
-    </array>
-  </dict></array>
+  <key>CFBundleDocumentTypes</key><array>
+$(doc_type video Video "public.movie public.video public.mpeg-4 com.apple.quicktime-movie")
+$(doc_type audio Audio "public.audio public.mp3 public.mpeg-4-audio")
+$(doc_type playlist Playlist "public.m3u-playlist public.playlist")
+  </array>
 </dict></plist>
 PLIST
+plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
 # install_name_tool invalidates signatures; arm64 refuses unsigned code, so sign ad hoc
 codesign --force --sign - "$FW"/*.dylib >/dev/null 2>&1

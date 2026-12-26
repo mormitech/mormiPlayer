@@ -3,3 +3,5 @@
 *.zip
 *.tar.gz
 .DS_Store
+packaging/windows/formats.iss
+*-setup.exe

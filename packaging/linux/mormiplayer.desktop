@@ -1,8 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=mormiPlayer
+GenericName=Media Player
 Comment=MPC-HC style video player
 Exec=mormiplayer %F
+Icon=mormiplayer
 Terminal=false
-Categories=AudioVideo;Video;Player;
-MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/quicktime;video/mpeg;video/mp2t;video/x-flv;video/ogg;video/3gpp;
+Categories=AudioVideo;Video;Audio;Player;
+Keywords=video;movie;player;mpc;

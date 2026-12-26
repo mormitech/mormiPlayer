@@ -55,6 +55,7 @@ jobs:
           pwsh packaging/windows/fetch-libmpv.ps1 -Dest dist/mormiPlayer
           Copy-Item target/release/mormiplayer.exe, LICENSE, README.md dist/mormiPlayer/
           Compress-Archive -Path dist/mormiPlayer -DestinationPath mormiPlayer-${{ matrix.name }}.zip
+          pwsh packaging/windows/make-installer.ps1 -Source dist/mormiPlayer
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -71,6 +72,11 @@ jobs:
         if: runner.os == 'Linux'
         continue-on-error: true
         run: xvfb-run -a -s "-screen 0 1280x800x24" scripts/smoke-test.sh target/release/mormiPlayer/mormiplayer
+      # every codec of the brief, Theora included (Ubuntu's ffmpeg can encode it, Homebrew's cannot)
+      - name: Codec matrix (Linux)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: xvfb-run -a -s "-screen 0 1280x800x24" scripts/codec-matrix.sh target/release/mormiPlayer/mormiplayer
       # Windows: the packaged player, drawn with Mesa's software OpenGL (llvmpipe) put in a copy
       # of the package, since the runner has no GPU driver
       - name: Smoke test (Windows, Mesa llvmpipe)
@@ -102,6 +108,7 @@ jobs:
           path: |
             mormiPlayer-*.zip
             mormiPlayer-*.tar.gz
+            mormiPlayer-*-setup.exe
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
