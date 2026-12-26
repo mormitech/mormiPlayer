@@ -25,7 +25,7 @@ pub struct Entry {
     pub title: String,
 }
 
-fn local(f: &str) -> Option<PathBuf> {
+pub(super) fn local(f: &str) -> Option<PathBuf> {
     (!f.contains("://")).then(|| PathBuf::from(f))
 }
 
@@ -136,32 +136,7 @@ impl Player {
         }
     }
 
-    /// Adds the files and web addresses on the clipboard, one per line.
-    fn paste_playlist(&mut self) {
-        let Some(text) = arboard::Clipboard::new().ok().and_then(|mut c| c.get_text().ok()) else { return };
-        let mut added = 0;
-        for line in text.lines().map(|l| l.trim().trim_matches('"')).filter(|l| !l.is_empty()) {
-            let ok = line.contains("://") || Path::new(line).exists();
-            if !ok {
-                continue;
-            }
-            if self.st.idle && added == 0 {
-                if line.contains("://") {
-                    self.cmd(&["loadfile", line, "replace"]);
-                } else {
-                    self.open(Path::new(line));
-                }
-            } else {
-                self.cmd(&["loadfile", line, "append"]);
-            }
-            added += 1;
-        }
-        if added == 0 {
-            self.set_osd("Nothing to add on the clipboard");
-        }
-    }
-
-    fn reveal(&self, f: &str) {
+    pub(super) fn reveal(&self, f: &str) {
         let Some(p) = local(f) else { return };
         let _ = if cfg!(target_os = "macos") {
             std::process::Command::new("open").arg("-R").arg(&p).spawn()
@@ -307,7 +282,7 @@ impl Player {
         match list_cmd {
             Some("missing") => self.remove_missing(),
             Some("copy") => self.copy_playlist(None),
-            Some("paste") => self.paste_playlist(),
+            Some("paste") => self.paste_to_playlist(),
             Some("save") => self.save_playlist(),
             Some(c) => self.cmd(&[c]),
             None => {}

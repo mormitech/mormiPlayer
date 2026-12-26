@@ -39,14 +39,15 @@ src/macmenu.rs  macOS: the same menus in the system menu bar (muda), kept in ste
 src/dialogs.rs  dialogs (Open, Go To, Options, messages) in windows of their own (egui viewports)
 src/keys.rs     the commands, their default keys and the user's own (Options → Keys)
 src/playlist.rs the playlist panel: search, sort, randomize/restore, clipboard, drag to reorder
+src/history.rs  File → History: history.json, each file's saved position, the window
 src/settings.rs settings.json: Recent Files and every setting, declared once by a macro
 src/options.rs  View → Options: the pages, OK / Cancel / Apply on a copy of the settings
 src/folder.rs   previous/next media file in the folder, natural sort order
 ```
 
-What is kept between runs: window size/position (eframe `persist_window`), settings.json, and
+What is kept between runs: window size/position (eframe `persist_window`), settings.json, history.json and
 playback positions (mpv watch-later files in `positions/`, only the start time is stored; a file
-played to the end is forgotten). All of it lives in the config folder: `~/Library/Application
+played to the end is forgotten; written on close, quit, pause, every 30 s and on a stop signal). All of it lives in the config folder: `~/Library/Application
 Support/mormiPlayer` on macOS, `%APPDATA%\mormiPlayer` on Windows, `~/.config/mormiPlayer` on Linux.
 
 ### UI: egui through eframe

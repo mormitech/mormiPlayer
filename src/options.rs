@@ -225,7 +225,10 @@ impl Player {
                 ui.heading("Player");
                 ui.checkbox(&mut d.single_instance, "Use the same player for each media file");
                 ui.checkbox(&mut d.remember_position, "Remember the position in each file");
-                ui.checkbox(&mut d.keep_history, "Keep history (Recent Files)");
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut d.keep_history, "Keep history (Recent Files, File → History), at most");
+                    ui.add_enabled(d.keep_history, egui::DragValue::new(&mut d.history_max).range(1..=100_000).suffix(" files"));
+                });
                 ui.checkbox(&mut d.hide_pointer, "Hide the pointer while playing, in a window too");
                 ui.checkbox(&mut d.title_full_path, "Show the full path in the title bar");
                 if ui.button("Check for Updates Now…").clicked() {

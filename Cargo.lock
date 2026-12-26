@@ -1812,6 +1812,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "md-5"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
+dependencies = [
+ "cfg-if",
+ "digest",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1857,12 +1867,13 @@ dependencies = [
 
 [[package]]
 name = "mormiplayer"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "arboard",
  "eframe",
  "keepawake",
  "libloading 0.9.1",
+ "md-5",
  "muda",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
@@ -1870,6 +1881,7 @@ dependencies = [
  "rfd",
  "serde_json",
  "sha2",
+ "signal-hook",
  "trash",
  "ureq",
  "winresource",
@@ -2950,6 +2962,16 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "signal-hook"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d881a16cf4426aa584979d30bd82cb33429027e42122b169753d6ef1085ed6e2"
+dependencies = [
+ "libc",
+ "signal-hook-registry",
+]
 
 [[package]]
 name = "signal-hook-registry"

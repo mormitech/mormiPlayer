@@ -36,6 +36,7 @@ pub const COMMANDS: &[Cmd] = &[
     c("properties", "Properties", &["Shift+F10"]),
     c("trash", "Move to Trash", &["pc:Delete", "mac:Ctrl+Backspace"]),
     c("open_location", "Open File Location", &["Ctrl+Shift+F10"]),
+    c("history", "History", &[]),
     c("exit", "Exit", &["pc:Alt+X"]),
     // View
     c("caption", "Caption & Menu", &["Ctrl+0"]),
@@ -274,6 +275,7 @@ impl Player {
             "save_image_auto" => self.save_image_auto(),
             "paste_playlist" => self.paste_to_playlist(),
             "load_subs" => self.subtitle_dialog(),
+            "history" => self.open_history(),
             "properties" if !idle => {
                 let t = self.properties();
                 self.dialog("Properties", t, &[("OK", Act::Close)]);

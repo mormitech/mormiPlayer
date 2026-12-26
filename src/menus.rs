@@ -111,6 +111,9 @@ impl Player {
                 self.set.recent.clear();
             }
         });
+        if m.item("History…", &self.key("history"), true) {
+            self.open_history();
+        }
         if m.item("Close", &self.key("close"), !idle) {
             self.close_file();
         }

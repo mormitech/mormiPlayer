@@ -55,7 +55,7 @@ mpv but were not exercised by hand.
 | Open Directory | | the folder's media files, natural order, as the playlist | ✅ | #24 |
 | Add the other files in the folder to the playlist on open | | Options → Playback (off at first); natural order, the opened file in its place | ✅ | #78 |
 | Open DVD/BD, Open Disc, Open Device | | — | ⬜ | #25, #11 |
-| Recent Files | | last 20, Clear Recent Files; kept in settings.json | 🟡 (no history dialog) | #20 |
+| Recent Files and history | | last 20, Clear Recent Files; File → History (below); Options → Player turns both off | ✅ | #20 |
 | Remember position per file (resume) | | mpv watch-later files in the config folder, written on close, quit, pause and every 30 s; forgotten once played to the end | ✅ | #21 |
 | Close | Ctrl+C | ✅ | ✅ | |
 | Reopen; Move to Recycle Bin | Ctrl+E; Del (⌘⌫ on macOS) | Move to Trash asks first, then plays the next file | ✅ | #26 |
@@ -187,7 +187,7 @@ with MPC-HC's. These features exist only in MPC-BE and are labelled
 | MPC-BE | Status | Ticket |
 |---|---|---|
 | YouTube / web video through yt-dlp (found on PATH, Homebrew, ~/.local/bin or next to the player), height limit in the Open dialog (verified: YouTube 1080p) | 🟡 (yt-dlp not bundled; no fps/HDR/language preferences) | #91 |
-| History window: search, Enter plays, remove, copy paths | ⬜ | #92 |
+| History window: search, where each file was left, Enter plays, remove, copy paths, clear, at most N files (Options → Player) | ✅ | #92 |
 | Multiple playlists in tabs, folder (Explorer) playlist | ⬜ | #93 |
 | Playlist sort (name, path, date, size, reverse), randomize/restore, remove missing, clipboard, search bar, dock left/right | ✅ (no trash from the list, no float) | #94 |
 | Copy frame to clipboard (File menu), add to playlist from clipboard (Ctrl+V: paths, file:// and stream URLs) | ✅ | #95 |

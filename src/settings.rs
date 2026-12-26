@@ -116,6 +116,8 @@ settings! {
     remember_position: bool = true,
     /// keep Recent Files
     keep_history: bool = true,
+    /// File → History keeps at most this many files (MPC-BE)
+    history_max: u32 = 500u32,
     /// the window title shows the full path instead of the file's title
     title_full_path: bool = false,
 
@@ -211,6 +213,7 @@ impl Settings {
         self.volume = self.volume.clamp(0.0, 100.0);
         self.web_height = self.web_height.min(4320);
         self.loop_count = self.loop_count.clamp(1, 999);
+        self.history_max = self.history_max.clamp(1, 100_000);
         self.jump_small_ms = self.jump_small_ms.clamp(10, 3_600_000);
         self.jump_medium_ms = self.jump_medium_ms.clamp(10, 3_600_000);
         self.jump_large_ms = self.jump_large_ms.clamp(10, 3_600_000);

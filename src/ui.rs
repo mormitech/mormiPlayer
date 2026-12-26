@@ -23,6 +23,8 @@ mod menus;
 mod keys;
 #[path = "playlist.rs"]
 mod playlist;
+#[path = "history.rs"]
+mod history;
 #[cfg(target_os = "macos")]
 #[path = "macmenu.rs"]
 mod macmenu;
@@ -220,6 +222,10 @@ pub struct Player {
     pending_click: Option<Instant>,
     /// the playlist panel's search text
     pl_filter: String,
+    history: history::History,
+    history_dlg: Option<history::HistoryDlg>,
+    /// the path last put in the history, so a file is added once when it starts
+    history_last: String,
     /// the next open() is one of several files given together: no folder around it
     no_folder_once: bool,
     /// when the playback position was last written (see housekeeping)
@@ -363,6 +369,9 @@ impl Player {
             options: None,
             pending_click: None,
             pl_filter: String::new(),
+            history: history::History::load(),
+            history_dlg: None,
+            history_last: String::new(),
             no_folder_once: false,
             position_saved: Instant::now(),
             was_paused: false,
@@ -379,6 +388,10 @@ impl Player {
                 cc.egui_ctx.set_embed_viewports(std::env::var_os("MORMIPLAYER_SMOKE_WINDOWS").is_none());
                 p.open_options(options::page_named(&page));
             }
+            if std::env::var_os("MORMIPLAYER_SMOKE_HISTORY").is_some() {
+                cc.egui_ctx.set_embed_viewports(true);
+                p.open_history();
+            }
         }
         if p.set.normalize {
             p.cmd(&["af", "add", NORMALIZE]);
@@ -386,6 +399,8 @@ impl Player {
         p.apply_settings();
         look::apply(&cc.egui_ctx);
         instance::set_context(&cc.egui_ctx);
+        #[cfg(unix)]
+        quit_on_signal(&cc.egui_ctx);
         // the player's own command line goes through the same queue as forwarded ones
         instance::push(instance::Request { args, forwarded: false });
         Ok(p)
@@ -889,6 +904,7 @@ impl Player {
 
     /// Per-frame housekeeping: keep the display awake while a video plays, copy subtitle lines.
     fn housekeeping(&mut self) {
+        self.record_history();
         let playing_video = !self.st.idle && !self.st.paused && self.st.width > 0;
         if playing_video && self.awake.is_none() && self.smoke.is_none() {
             self.awake = keepawake::Builder::default()
@@ -2037,6 +2053,7 @@ impl eframe::App for Player {
         self.draw_goto(&ctx);
         self.draw_open(&ctx);
         self.draw_options(&ctx);
+        self.draw_history(&ctx);
         self.draw_dialog(&ctx);
 
         if !self.st.idle && !self.st.paused {
@@ -2054,6 +2071,29 @@ impl eframe::App for Player {
             self.video.lock().unwrap().destroy(gl);
         }
     }
+}
+
+/// A stop signal (kill, logout, Ctrl+C in a terminal) closes the window the normal way, so the
+/// position and the settings are saved as on Quit.
+#[cfg(unix)]
+fn quit_on_signal(ctx: &egui::Context) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let flag = Arc::new(AtomicBool::new(false));
+    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT, signal_hook::consts::SIGHUP] {
+        let _ = signal_hook::flag::register(sig, Arc::clone(&flag));
+    }
+    let ctx = ctx.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(100));
+        if flag.load(Ordering::Relaxed) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.request_repaint();
+            // if the window has not closed by then, end the player anyway
+            std::thread::sleep(Duration::from_secs(3));
+            std::process::exit(1);
+        }
+    });
 }
 
 /// How long the pointer rests in full screen before it and the bottom bar hide.
