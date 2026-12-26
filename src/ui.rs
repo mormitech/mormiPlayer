@@ -224,6 +224,9 @@ pub struct Player {
     pending_click: Option<Instant>,
     /// the playlist panel's search text
     pl_filter: String,
+    /// the playlists in tabs (MPC-BE), and the tab being renamed
+    tabs: playlist::Tabs,
+    pl_rename: Option<(usize, String)>,
     history: history::History,
     history_dlg: Option<history::HistoryDlg>,
     /// the path last put in the history, so a file is added once when it starts
@@ -375,6 +378,9 @@ impl Player {
             options: None,
             pending_click: None,
             pl_filter: String::new(),
+            // a smoke run reads the tabs only when a test gives it its own settings (and home)
+            tabs: if smoke && std::env::var_os("MORMIPLAYER_SMOKE_SETTINGS").is_none() { playlist::Tabs::default() } else { playlist::Tabs::load() },
+            pl_rename: None,
             history: history::History::load(),
             history_dlg: None,
             history_last: String::new(),
@@ -438,6 +444,7 @@ impl Player {
         }
         self.error = None;
         self.save_position();
+        self.to_main();
         let p = path.to_string_lossy().into_owned();
         self.cmd(&["loadfile", &p, "replace"]);
         if self.set.auto_load_folder && !self.no_folder_once {
@@ -709,6 +716,7 @@ impl Player {
                 }
                 self.error = None;
                 self.save_position();
+                self.to_main();
                 if opts.is_empty() {
                     self.cmd(&["loadfile", &target, "replace"]);
                 } else {
@@ -2146,6 +2154,8 @@ impl eframe::App for Player {
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         self.save_position();
+        self.snapshot_playing();
+        self.save_tabs();
         if self.smoke.is_none() {
             self.set.volume = self.st.volume;
             self.set.save();

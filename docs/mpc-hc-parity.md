@@ -188,7 +188,7 @@ with MPC-HC's. These features exist only in MPC-BE and are labelled
 |---|---|---|
 | YouTube / web video through yt-dlp (found on PATH, Homebrew, ~/.local/bin or next to the player), height limit in the Open dialog (verified: YouTube 1080p) | 🟡 (yt-dlp not bundled; no fps/HDR/language preferences) | #91 |
 | History window: search, where each file was left, Enter plays, remove, copy paths, clear, at most N files (Options → Player) | ✅ | #92 |
-| Multiple playlists in tabs, folder (Explorer) playlist | ⬜ | #93 |
+| Multiple playlists in tabs, folder (Explorer) playlist | ✅ Main plus any number of playlists (+, rename, delete), ▶ marks the playing one; Explorer tabs list a folder; kept in playlists.json | #93 |
 | Playlist sort (name, path, date, size, reverse), randomize/restore, remove missing, clipboard, search bar, dock left/right | ✅ (no trash from the list, no float) | #94 |
 | Copy frame to clipboard (File menu), add to playlist from clipboard (Ctrl+V: paths, file:// and stream URLs) | ✅ | #95 |
 | File → Load Audio…, auto-load same-name audio next to the video and in `fandub/`, `audio/` (verified) | ✅ | #96 |
