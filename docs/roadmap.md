@@ -16,7 +16,7 @@ work through them and why. Done tickets are in `docs/mpc-hc-parity.md`.
 #84 (Windows runs, checked in CI with software OpenGL), #34, #19, #69, #86, #83, #88, #90; #35
 partly (the packages register the types, the in-app Formats page waits for #41). Left: #74 (the
 updater's install step, tried by updating 0.5.0 to the next release) and #82 (needs an Apple
-Developer ID). Next is the 0.6 phase, starting with #41 Options.
+Developer ID). 0.6.0 brought the MPC-BE look and network buffering; 0.7.0 the Options dialog (#41) with #57, #60, #49, #71, #73, #106 and the Formats page (#35). Next: #70 keys.
 
 ## Critical path
 

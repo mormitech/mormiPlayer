@@ -33,8 +33,10 @@ src/ui.rs       the MPC-HC window: menu bar, video area, seek bar, toolbar, stat
 src/video.rs    the video area: mpv renders into an offscreen FBO, blitted into the window
 src/mpv.rs      a small libmpv binding, loaded at run time with libloading
 src/updater.rs  Help → Check for Updates (ported from mormiAmp/mormiCommander)
-src/remind.rs   Help → Remind Me to Check Weekly (as mormiView's update_remind.go)
-src/settings.rs settings.json: Recent Files, View toggles, After Playback, volume
+src/remind.rs   Help → Remind Me to Check Weekly (as mormiView's update_remind.go); the config
+                folder, portable when mormiPlayer-settings/ sits next to the player
+src/settings.rs settings.json: Recent Files and every setting, declared once by a macro
+src/options.rs  View → Options: the pages, OK / Cancel / Apply on a copy of the settings
 src/folder.rs   previous/next media file in the folder, natural sort order
 ```
 

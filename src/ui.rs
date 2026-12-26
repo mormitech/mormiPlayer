@@ -13,6 +13,9 @@ use eframe::{
     egui_glow,
 };
 
+#[path = "options.rs"]
+mod options;
+
 use crate::{
     cmdline, instance, look,
     folder,
@@ -32,9 +35,13 @@ pub const VIDEO_EXTS: &[&str] = &[
 pub const SUB_EXTS: &[&str] = &["srt", "ass", "ssa", "sub", "idx", "vtt", "sup", "smi", "txt", "lrc"];
 pub const AUDIO_EXTS: &[&str] = &["mka", "ac3", "eac3", "dts", "aac", "m4a", "mp3", "flac", "opus", "ogg", "wav", "thd"];
 
-const SEEK_STEP: f64 = 5.0; // MPC-HC's "medium" jump (Left/Right)
-const JUMP_SMALL: f64 = 1.0; // MPC-BE's default small jump
-const JUMP_LARGE: f64 = 20.0; // MPC-BE's default large jump
+/// MPC-BE's three jump sizes (Options → Tweaks)
+#[derive(Clone, Copy)]
+enum Jump {
+    Small,
+    Medium,
+    Large,
+}
 const SUB_DELAY_STEP: f64 = 0.5; // MPC-HC's default subtitle delay step, 500 ms (F1/F2)
 const AUDIO_DELAY_STEP: f64 = 0.01;
 const NORMALIZE: &str = "@norm:lavfi=[dynaudnorm]";
@@ -178,6 +185,9 @@ pub struct Player {
     close_at_end: bool,
     /// when files last came from another start, to gather a multi-file open into one playlist
     last_forward: Option<Instant>,
+    options: Option<options::OptionsDlg>,
+    /// a file just opened: the per-file Options run once its tracks are known
+    loaded_pending: bool,
 }
 
 impl Player {
@@ -296,10 +306,19 @@ impl Player {
             trash_target: None,
             close_at_end: false,
             last_forward: None,
+            options: None,
+            loaded_pending: false,
         };
+        // for screenshots of the Options pages in a smoke run (scripts/options-shots.sh)
+        if smoke {
+            if let Ok(page) = std::env::var("MORMIPLAYER_SMOKE_OPTIONS") {
+                p.open_options(options::page_named(&page));
+            }
+        }
         if p.set.normalize {
             p.cmd(&["af", "add", NORMALIZE]);
         }
+        p.apply_settings();
         look::apply(&cc.egui_ctx);
         instance::set_context(&cc.egui_ctx);
         // the player's own command line goes through the same queue as forwarded ones
@@ -333,7 +352,7 @@ impl Player {
         self.save_position();
         let p = path.to_string_lossy().into_owned();
         self.cmd(&["loadfile", &p, "replace"]);
-        self.mpv.set_flag("pause", false);
+        self.mpv.set_flag("pause", !self.set.auto_play);
         self.st.path = Some(path.to_path_buf());
         if self.smoke.is_none() {
             self.set.add_recent(&p);
@@ -406,7 +425,7 @@ impl Player {
         for (i, it) in items.into_iter().enumerate() {
             if i == 0 && self.st.idle {
                 self.cmd(&["loadfile", &it, "replace"]);
-                self.mpv.set_flag("pause", false);
+                self.mpv.set_flag("pause", !self.set.auto_play);
                 if !it.contains("://") {
                     self.st.path = Some(PathBuf::from(&it));
                 }
@@ -491,7 +510,7 @@ impl Player {
             self.save_position();
             let opt = format!("audio-file=%{}%{dub}", dub.len());
             self.cmd(&["loadfile", t, "replace", "-1", &opt]);
-            self.mpv.set_flag("pause", false);
+            self.mpv.set_flag("pause", !self.set.auto_play);
             self.st.path = (!t.contains("://")).then(|| PathBuf::from(t));
             if self.smoke.is_none() {
                 self.set.add_recent(t);
@@ -510,7 +529,7 @@ impl Player {
                 self.set_osd("Install yt-dlp to play web pages (YouTube and others)");
             }
             self.cmd(&["loadfile", t, "replace"]);
-            self.mpv.set_flag("pause", false);
+            self.mpv.set_flag("pause", !self.set.auto_play);
             self.st.path = None;
             if self.smoke.is_none() {
                 self.set.add_recent(t);
@@ -603,7 +622,7 @@ impl Player {
             self.cmd(&["playlist-shuffle"]);
         }
         if !media.is_empty() && !append {
-            self.mpv.set_flag("pause", a.open_only && !a.play);
+            self.mpv.set_flag("pause", (a.open_only || !self.set.auto_play) && !a.play && self.smoke.is_none());
         }
         if append && !media.is_empty() {
             self.set_osd(format!("Added to the playlist: {}", media.len()));
@@ -841,6 +860,16 @@ impl Player {
         self.save_position();
         self.cmd(&["stop"]);
         self.st.path = None;
+    }
+
+    /// A jump distance in seconds, from Options → Tweaks.
+    fn jump(&self, j: Jump) -> f64 {
+        let ms = match j {
+            Jump::Small => self.set.jump_small_ms,
+            Jump::Medium => self.set.jump_medium_ms,
+            Jump::Large => self.set.jump_large_ms,
+        };
+        ms as f64 / 1000.0
     }
 
     fn seek_rel(&mut self, s: f64, keyframes: bool) {
@@ -1286,6 +1315,7 @@ impl Player {
                 mpv::EVENT_FILE_LOADED => {
                     tracks_changed = true;
                     self.smoke_loaded = true;
+                    self.loaded_pending = true;
                 }
                 mpv::EVENT_END_FILE => {
                     let ef = unsafe { &*(e.data as *const mpv::EventEndFile) };
@@ -1441,7 +1471,7 @@ impl Player {
     // ---------------------------------------------------------------- input
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() || self.dialog.is_some() || self.goto.is_some() || self.open_dlg.is_some() {
+        if ctx.egui_wants_keyboard_input() || self.dialog.is_some() || self.goto.is_some() || self.open_dlg.is_some() || self.options.is_some() {
             return;
         }
         let cmd = Modifiers::COMMAND; // Ctrl in MPC-HC, Cmd on macOS
@@ -1462,10 +1492,10 @@ impl Player {
             self.keyframe_step(false);
         }
         if k(Modifiers::NONE, Key::ArrowRight) {
-            self.seek_rel(SEEK_STEP, false);
+            self.seek_rel(self.jump(Jump::Medium), self.set.jump_keyframes);
         }
         if k(Modifiers::NONE, Key::ArrowLeft) {
-            self.seek_rel(-SEEK_STEP, false);
+            self.seek_rel(-self.jump(Jump::Medium), self.set.jump_keyframes);
         }
         if k(cmd, Key::ArrowUp) {
             self.step_rate(true);
@@ -1496,6 +1526,8 @@ impl Player {
         }
         if k(cmd, Key::O) {
             self.open_url_dialog();
+        } else if k(Modifiers::NONE, Key::O) || (cfg!(target_os = "macos") && k(cmd, Key::Comma)) {
+            self.open_options(None);
         }
         if k(Modifiers::NONE, Key::Delete) || (cfg!(target_os = "macos") && k(cmd, Key::Backspace)) {
             self.ask_trash();
@@ -1788,6 +1820,10 @@ impl Player {
         ui.add(egui::Checkbox::new(&mut self.set.show_ms, "Show Milliseconds"));
         ui.add(egui::Checkbox::new(&mut self.set.hide_pointer, "Hide Pointer While Playing"));
         ui.separator();
+        if ui.add(egui::Button::new("Options…").shortcut_text(if cfg!(target_os = "macos") { "O, ⌘," } else { "O" })).clicked() {
+            self.open_options(None);
+        }
+        ui.separator();
         if ui.add(egui::Button::new("Full Screen").shortcut_text(sc("Alt+Enter"))).clicked() {
             self.toggle_fullscreen(&ctx);
         }
@@ -1971,12 +2007,12 @@ impl Player {
         ui.add_enabled_ui(!idle, |ui| {
             ui.menu_button("Jump", |ui| {
                 for (label, d, key) in [
-                    ("Forward (small)", JUMP_SMALL, ""),
-                    ("Backward (small)", -JUMP_SMALL, ""),
-                    ("Forward (medium)", SEEK_STEP, "Right"),
-                    ("Backward (medium)", -SEEK_STEP, "Left"),
-                    ("Forward (large)", JUMP_LARGE, ""),
-                    ("Backward (large)", -JUMP_LARGE, ""),
+                    ("Forward (small)", self.jump(Jump::Small), ""),
+                    ("Backward (small)", -self.jump(Jump::Small), ""),
+                    ("Forward (medium)", self.jump(Jump::Medium), "Right"),
+                    ("Backward (medium)", -self.jump(Jump::Medium), "Left"),
+                    ("Forward (large)", self.jump(Jump::Large), ""),
+                    ("Backward (large)", -self.jump(Jump::Large), ""),
                 ] {
                     if ui.add(egui::Button::new(label).shortcut_text(key)).clicked() {
                         self.seek_rel(d, false);
@@ -2342,10 +2378,33 @@ impl Player {
             }
         }
 
+        // Options → Mouse
         if resp.double_clicked() {
-            self.toggle_fullscreen(&ctx);
+            let a = self.set.mouse_double.clone();
+            self.mouse_action(&ctx, &a);
         } else if resp.clicked() && !self.st.idle {
-            self.play_pause();
+            let a = self.set.mouse_click.clone();
+            self.mouse_action(&ctx, &a);
+        }
+        if resp.middle_clicked() {
+            let a = self.set.mouse_middle.clone();
+            self.mouse_action(&ctx, &a);
+        }
+        if resp.hovered() {
+            let (back, fwd) = ctx.input(|i| (i.pointer.button_clicked(egui::PointerButton::Extra1), i.pointer.button_clicked(egui::PointerButton::Extra2)));
+            for (pressed, forward) in [(back, false), (fwd, true)] {
+                if !pressed {
+                    continue;
+                }
+                match self.set.mouse_xbuttons.as_str() {
+                    "file" => self.next_file(forward),
+                    "jump" => {
+                        let j = self.jump(Jump::Large);
+                        self.seek_rel(if forward { j } else { -j }, self.set.jump_keyframes);
+                    }
+                    _ => {}
+                }
+            }
         }
         // with Caption & Menu hidden the video is the handle to move the window
         if resp.drag_started_by(egui::PointerButton::Primary) && !self.caption && !self.fullscreen {
@@ -2385,10 +2444,12 @@ impl Player {
             let steps = acc.trunc();
             ctx.data_mut(|d| d.insert_temp(acc_key, acc - steps));
             if steps != 0.0 {
-                if ctrl {
-                    self.seek_rel(steps as f64 * 30.0, true);
-                } else {
-                    self.set_volume(self.st.volume + steps as f64 * 5.0);
+                let what = if ctrl { self.set.mouse_ctrl_wheel.clone() } else { self.set.mouse_wheel.clone() };
+                match what.as_str() {
+                    "volume" => self.set_volume(self.st.volume + steps as f64 * 5.0),
+                    "seek" => self.seek_rel(steps as f64 * self.jump(Jump::Medium), self.set.jump_keyframes),
+                    "jump" => self.seek_rel(steps as f64 * self.jump(Jump::Large), true),
+                    _ => {}
                 }
             }
         }
@@ -2402,6 +2463,15 @@ impl Player {
             } else {
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
+        }
+    }
+
+    fn mouse_action(&mut self, ctx: &egui::Context, a: &str) {
+        match a {
+            "playpause" if !self.st.idle => self.play_pause(),
+            "fullscreen" => self.toggle_fullscreen(ctx),
+            "mute" => self.toggle_mute(),
+            _ => {}
         }
     }
 
@@ -2440,6 +2510,14 @@ impl eframe::App for Player {
             self.watch_subtitles();
         }
         self.housekeeping();
+        // the per-file Options wait for the video size (auto-zoom), or go at once without video
+        let has_video = self.st.tracks.iter().any(|t| t.kind == "video");
+        if self.loaded_pending && (self.st.width > 0 || (!has_video && !self.st.tracks.is_empty())) {
+            self.loaded_pending = false;
+            if self.smoke.is_none() {
+                self.on_file_loaded(&ctx);
+            }
+        }
         // command lines (this run's, other starts', Finder's) wait until the video output is up
         if self.video.lock().unwrap().is_ready() {
             for r in instance::take() {
@@ -2482,6 +2560,7 @@ impl eframe::App for Player {
 
         let title = match &self.st.title {
             t if t.is_empty() => format!("mormiPlayer {}", updater::VERSION),
+            _ if self.set.title_full_path && self.st.path.is_some() => format!("{} - mormiPlayer", self.st.path.as_ref().unwrap().display()),
             t => format!("{t} - mormiPlayer"),
         };
         if title != self.last_title {
@@ -2529,6 +2608,7 @@ impl eframe::App for Player {
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.video_area(ui));
         self.draw_goto(&ctx);
         self.draw_open(&ctx);
+        self.draw_options(&ctx);
         self.draw_dialog(&ctx);
 
         if !self.st.idle && !self.st.paused {

@@ -40,7 +40,7 @@ mpv but were not exercised by hand.
 | Modern/light theme | egui dark visuals | 🟡 | #13 |
 | Boss key (B) | pauses and minimizes | ✅ | #48 |
 | Snap, title bar options, tray icon, cover art | — | ⬜ | #17, #18, #77 |
-| Single instance ("Use the same player for each media file") | loopback port + token; `--new` opts out; on by default, no Options switch yet (#41) | ✅ | #19 |
+| Single instance ("Use the same player for each media file") | loopback port + token; `--new` opts out; on by default, Options → Player turns it off (#41) | ✅ | #19 |
 
 ## File
 
@@ -65,7 +65,7 @@ mpv but were not exercised by hand.
 | Properties | Shift+F10 | file, format, codecs, hwdec, tracks | 🟡 (no tabs/MediaInfo) | #32 |
 | Open File Location | Ctrl+Shift+F10 | Finder / Explorer / file manager | ✅ | #33 |
 | Exit | Alt+X | ✅ | ✅ | |
-| File associations (Options → Formats) | | registered by the packages from `packaging/formats.tsv` (Info.plist, .desktop, installer: Open with, Default apps, "Add to mormiPlayer playlist"); the in-app Formats page waits for Options (#41) | 🟡 | #35 |
+| File associations (Options → Formats) | | registered by the packages from `packaging/formats.tsv` (Info.plist, .desktop, installer: Open with, Default apps, "Add to mormiPlayer playlist"); Options → Formats lists them, with Register for Me on Windows and install.sh buttons on Linux | ✅ | #35 |
 
 ## View
 
@@ -82,7 +82,7 @@ mpv but were not exercised by hand.
 | Pan & Scan | numpad | Rotate Clockwise + Reset | 🟡 | #38 |
 | On Top: Default / Always / While Playing / While Playing Video | Ctrl+A | ✅ | ✅ | #40 |
 | Renderer settings, color management, VSync, stats (Ctrl+J) | | mpv defaults | ⬜ | #44 |
-| Options… | O | — | ⬜ | #41 |
+| Options… | O | ⌘, on macOS too | ✅ | #41 |
 
 ## Play
 
@@ -145,7 +145,7 @@ mpv but were not exercised by hand.
 
 | MPC-HC | mormiPlayer | Status | Ticket |
 |---|---|---|---|
-| Options dialog and persistent settings | settings.json for what exists | ⬜ | #41 |
+| Options dialog and persistent settings | Player, Formats, Playback, Subtitles, Tweaks, Mouse, Advanced pages; OK / Cancel / Apply; settings.json; portable settings folder; export, import, reset | ✅ | #41, #57, #60, #49, #71, #73, #106 |
 | Keys, Mouse, Web interface, Advanced | — | ⬜ | #70, #71, #72, #73 |
 | Home Page, About | ✅ | ✅ | |
 | Check for Updates (download, SHA-256, install) | as mormiAmp/mormiCommander | 🟡 (download + check verified against v0.5.0; install step not tried yet) | #74 |
@@ -193,7 +193,7 @@ with MPC-HC's. These features exist only in MPC-BE and are labelled
 | Stereo 3D modes and stereo subtitles | ⬜ | #98 |
 | Remaining time (View menu or click the status-bar time), milliseconds | 🟡 (no clock OSD) | #99 |
 | Full-screen flybar | ⬜ | #100 |
-| Navigate → Jump: small 1 s / medium 5 s / large 20 s, next/previous keyframe (Shift+Right/Left), Jump to Beginning (Home) | ✅ (distances fixed until Options, #49) | #101 |
+| Navigate → Jump: small 1 s / medium 5 s / large 20 s, next/previous keyframe (Shift+Right/Left), Jump to Beginning (Home) | ✅ (distances in Options → Tweaks, #49) | #101 |
 | Subtitle Forced Only, Reload, auto-reload when the file changes, .lrc lyrics | 🟡 (no shift up/down, Save Subtitle) | #102 |
 | Move to primary screen, toggle drag-by-video | ⬜ | #103 |
 | HDR / Dolby Vision output, tone mapping | ⬜ | #104 |
