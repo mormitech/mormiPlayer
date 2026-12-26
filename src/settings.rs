@@ -160,6 +160,10 @@ settings! {
     /// jumps land on keyframes (fast, less exact)
     jump_keyframes: bool = false,
 
+    // Options → Keys
+    /// the user's own keys: a JSON object of command → keys, see keys.rs ("" = all defaults)
+    keys: String = "",
+
     // Options → Mouse
     /// "playpause", "none"
     mouse_click: String = "playpause",

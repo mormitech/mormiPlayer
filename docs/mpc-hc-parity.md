@@ -146,7 +146,9 @@ mpv but were not exercised by hand.
 | MPC-HC | mormiPlayer | Status | Ticket |
 |---|---|---|---|
 | Options dialog and persistent settings | Player, Formats, Playback, Subtitles, Tweaks, Mouse, Advanced pages; OK / Cancel / Apply; settings.json; portable settings folder; export, import, reset | ✅ | #41, #57, #60, #49, #71, #73, #106 |
-| Keys, Mouse, Web interface, Advanced | — | ⬜ | #70, #71, #72, #73 |
+| Options → Keys | every command's keys, typed or recorded, clashes shown, Reset; the menus and the macOS menu bar show the user's keys | ✅ | #70 |
+| Options → Mouse, Advanced | | ✅ | #71, #73 |
+| Web interface | — | ⬜ | #72 |
 | Home Page, About | ✅ | ✅ | |
 | Check for Updates (download, SHA-256, install) | as mormiAmp/mormiCommander | 🟡 (download + check verified against v0.5.0; install step not tried yet) | #74 |
 | Remind Me to Check Weekly | removed in 0.8: the player goes online only when asked | — | |

@@ -18,6 +18,7 @@ pub const ACCENT: Color32 = Color32::from_rgb(0x4f, 0x7f, 0xc0);
 
 /// Dark visuals for the whole window: menus, dialogs, panels.
 pub fn apply(ctx: &egui::Context) {
+    symbol_font(ctx);
     ctx.set_theme(egui::Theme::Dark);
     ctx.style_mut_of(egui::Theme::Dark, |s| {
         let v = &mut s.visuals;
@@ -63,4 +64,19 @@ pub fn logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let t = ctx.load_texture("logo", img, egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, t.clone()));
     Some(t)
+}
+
+/// macOS: the system's symbol font as the last fallback, for the ⌘ ⌥ ⇧ ⌫ of shortcuts, which
+/// egui's own fonts do not have.
+fn symbol_font(ctx: &egui::Context) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let Ok(data) = std::fs::read("/System/Library/Fonts/Apple Symbols.ttf") else { return };
+    use egui::epaint::text::{FontData, FontInsert, FontPriority, InsertFontFamily};
+    ctx.add_font(FontInsert {
+        name: "apple-symbols".into(),
+        data: FontData::from_owned(data),
+        families: [egui::FontFamily::Proportional, egui::FontFamily::Monospace].into_iter().map(|family| InsertFontFamily { family, priority: FontPriority::Lowest }).collect(),
+    });
 }

@@ -26,7 +26,7 @@ everything everywhere.
   when asked)
 * On macOS the menus are in the system menu bar; dialogs open in windows of their own
 
-Status: early (0.8). See [docs/mpc-hc-parity.md](docs/mpc-hc-parity.md) for what is done and
+Status: early (0.9). See [docs/mpc-hc-parity.md](docs/mpc-hc-parity.md) for what is done and
 what is still open, [docs/roadmap.md](docs/roadmap.md) for the order the rest will be done in,
 and [docs/architecture.md](docs/architecture.md) for how it is built.
 

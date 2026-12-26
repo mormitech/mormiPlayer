@@ -9,7 +9,7 @@ use std::{
 };
 
 use eframe::{
-    egui::{self, Color32, Key, Modifiers, Sense, Vec2},
+    egui::{self, Color32, Key, Sense, Vec2},
     egui_glow,
 };
 
@@ -19,6 +19,8 @@ mod options;
 mod dialogs;
 #[path = "menus.rs"]
 mod menus;
+#[path = "keys.rs"]
+mod keys;
 #[cfg(target_os = "macos")]
 #[path = "macmenu.rs"]
 mod macmenu;
@@ -214,6 +216,8 @@ pub struct Player {
     pending_click: Option<Instant>,
     /// the player window is on top now, so its dialogs must be too
     top_now: bool,
+    /// every command's keys (Options → Keys)
+    keys: std::collections::HashMap<&'static str, Vec<keys::Combo>>,
     /// macOS: the menus in the system menu bar
     #[cfg(target_os = "macos")]
     mac_menu: Option<macmenu::MacMenu>,
@@ -338,6 +342,7 @@ impl Player {
             options: None,
             pending_click: None,
             top_now: false,
+            keys: Default::default(),
             #[cfg(target_os = "macos")]
             mac_menu: Some(macmenu::MacMenu::install(&cc.egui_ctx)),
             loaded_pending: false,
@@ -1509,222 +1514,6 @@ impl Player {
 
     // ---------------------------------------------------------------- input
 
-    fn shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() || self.dialog.is_some() || self.goto.is_some() || self.open_dlg.is_some() || self.options.is_some() {
-            return;
-        }
-        let cmd = Modifiers::COMMAND; // Ctrl in MPC-HC, Cmd on macOS
-        let shift = Modifiers::SHIFT;
-        let alt = Modifiers::ALT;
-        let k = |m: Modifiers, key: Key| ctx.input_mut(|i| i.consume_key(m, key));
-        // most specific first: consume_key ignores modifiers that are not asked for
-        if k(cmd | shift, Key::ArrowRight) || k(cmd, Key::ArrowRight) {
-            self.cmd(&["frame-step"]);
-        }
-        if k(cmd, Key::ArrowLeft) {
-            self.cmd(&["frame-back-step"]);
-        }
-        if k(shift, Key::ArrowRight) {
-            self.keyframe_step(true);
-        }
-        if k(shift, Key::ArrowLeft) {
-            self.keyframe_step(false);
-        }
-        if k(Modifiers::NONE, Key::ArrowRight) {
-            self.seek_rel(self.jump(Jump::Medium), self.set.jump_keyframes);
-        }
-        if k(Modifiers::NONE, Key::ArrowLeft) {
-            self.seek_rel(-self.jump(Jump::Medium), self.set.jump_keyframes);
-        }
-        if k(cmd, Key::ArrowUp) {
-            self.step_rate(true);
-        }
-        if k(cmd, Key::ArrowDown) {
-            self.step_rate(false);
-        }
-        if k(Modifiers::NONE, Key::ArrowUp) {
-            self.set_volume(self.st.volume + 5.0);
-        }
-        if k(Modifiers::NONE, Key::ArrowDown) {
-            self.set_volume(self.st.volume - 5.0);
-        }
-        if k(Modifiers::NONE, Key::Space) {
-            self.play_pause();
-        }
-        if k(Modifiers::NONE, Key::Period) {
-            self.stop();
-        }
-        if k(Modifiers::NONE, Key::Home) {
-            self.cmd(&["seek", "0", "absolute"]);
-        }
-        if k(alt, Key::Enter) || k(Modifiers::NONE, Key::F11) || k(Modifiers::NONE, Key::F) {
-            self.toggle_fullscreen(ctx);
-        }
-        if self.fullscreen && k(Modifiers::NONE, Key::Escape) {
-            self.toggle_fullscreen(ctx);
-        }
-        if k(cmd, Key::O) {
-            self.open_url_dialog();
-        } else if k(Modifiers::NONE, Key::O) || (cfg!(target_os = "macos") && k(cmd, Key::Comma)) {
-            self.open_options(None);
-        }
-        if k(Modifiers::NONE, Key::Delete) || (cfg!(target_os = "macos") && k(cmd, Key::Backspace)) {
-            self.ask_trash();
-        }
-        if k(cmd, Key::L) {
-            self.subtitle_dialog();
-        }
-        if k(cmd, Key::C) {
-            self.close_file();
-        }
-        if k(cmd, Key::V) {
-            self.paste_to_playlist();
-        }
-        if k(alt, Key::X) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-        if k(cmd, Key::M) {
-            self.toggle_mute();
-        }
-        if k(cmd, Key::R) {
-            self.set_speed(1.0);
-        }
-        if k(cmd, Key::A) {
-            self.on_top = if self.on_top == OnTop::Always { OnTop::Default } else { OnTop::Always };
-        }
-        if k(shift, Key::A) {
-            self.cycle_track("audio", false);
-        } else if k(Modifiers::NONE, Key::A) {
-            self.cycle_track("audio", true);
-        }
-        if k(shift, Key::S) {
-            self.cycle_track("sub", false);
-        } else if k(Modifiers::NONE, Key::S) {
-            self.cycle_track("sub", true);
-        }
-        if k(Modifiers::NONE, Key::W) {
-            self.mpv.set_flag("sub-visibility", !self.st.sub_visible);
-            self.set_osd(if self.st.sub_visible { "Subtitles: off" } else { "Subtitles: on" });
-        }
-        if k(Modifiers::NONE, Key::F1) {
-            self.add_sub_delay(-SUB_DELAY_STEP);
-        }
-        if k(Modifiers::NONE, Key::F2) {
-            self.add_sub_delay(SUB_DELAY_STEP);
-        }
-        // subtitle position (Ctrl+Shift+±) before font size (Ctrl+±) before audio delay (±)
-        if k(cmd | shift, Key::Plus) || k(cmd | shift, Key::Equals) {
-            self.cmd(&["add", "sub-pos", "-1"]);
-        } else if k(cmd | shift, Key::Minus) {
-            self.cmd(&["add", "sub-pos", "1"]);
-        } else if k(cmd, Key::Plus) || k(cmd, Key::Equals) {
-            self.cmd(&["add", "sub-scale", "0.1"]);
-            self.set_osd(format!("Subtitle size: {:.0}%", self.mpv.get_f64("sub-scale").unwrap_or(1.0) * 100.0));
-        } else if k(cmd, Key::Minus) {
-            self.cmd(&["add", "sub-scale", "-0.1"]);
-            self.set_osd(format!("Subtitle size: {:.0}%", self.mpv.get_f64("sub-scale").unwrap_or(1.0) * 100.0));
-        } else if k(Modifiers::NONE, Key::Plus) || k(Modifiers::NONE, Key::Equals) {
-            self.add_audio_delay(AUDIO_DELAY_STEP);
-        } else if k(Modifiers::NONE, Key::Minus) {
-            self.add_audio_delay(-AUDIO_DELAY_STEP);
-        }
-        // Alt+PgUp/PgDn subresync shift, Ctrl+PgUp/PgDn file, PgUp/PgDn chapter
-        if k(alt, Key::PageDown) {
-            self.cmd(&["sub-step", "1"]);
-        } else if k(alt, Key::PageUp) {
-            self.cmd(&["sub-step", "-1"]);
-        } else if k(cmd, Key::PageDown) {
-            self.next_file(true);
-        } else if k(cmd, Key::PageUp) {
-            self.next_file(false);
-        } else if k(Modifiers::NONE, Key::PageDown) {
-            self.skip(true);
-        } else if k(Modifiers::NONE, Key::PageUp) {
-            self.skip(false);
-        }
-        if k(alt, Key::Backtick) {
-            self.zoom(ctx, 0.25);
-        }
-        if k(alt, Key::Num1) {
-            self.zoom(ctx, 0.5);
-        }
-        if k(alt, Key::Num2) {
-            self.zoom(ctx, 1.0);
-        }
-        if k(alt, Key::Num3) {
-            self.zoom(ctx, 2.0);
-        }
-        if k(alt, Key::Num4) {
-            self.auto_fit(ctx, false);
-        }
-        if k(alt, Key::Num5) {
-            self.auto_fit(ctx, true);
-        }
-        if k(cmd, Key::Num0) {
-            self.toggle_caption(ctx);
-        }
-        if k(cmd, Key::Num1) {
-            self.set.show_seek = !self.set.show_seek;
-        }
-        if k(cmd, Key::Num2) {
-            self.set.show_controls = !self.set.show_controls;
-        }
-        if k(cmd, Key::Num5) {
-            self.set.show_status = !self.set.show_status;
-        }
-        if k(cmd, Key::Num7) {
-            self.set.show_playlist = !self.set.show_playlist;
-        }
-        if k(Modifiers::NONE, Key::OpenBracket) {
-            self.ab_mark(true);
-        }
-        if k(Modifiers::NONE, Key::CloseBracket) {
-            self.ab_mark(false);
-        }
-        if k(cmd, Key::G) {
-            self.open_goto();
-        }
-        if k(cmd, Key::Q) {
-            self.open_dialog();
-        }
-        if k(cmd, Key::E) {
-            self.reopen();
-        }
-        if k(alt, Key::I) {
-            self.save_image_dialog();
-        }
-        if k(Modifiers::NONE, Key::F5) {
-            self.save_image_auto();
-        }
-        if k(cmd | shift, Key::F10) {
-            self.open_location();
-        } else if k(shift, Key::F10) && !self.st.idle {
-            let t = self.properties();
-            self.dialog("Properties", t, &[("OK", Act::Close)]);
-        }
-        if k(cmd, Key::I) {
-            self.set_osd(format!("{} / {}", fmt_time(self.st.time), fmt_time(self.st.duration)));
-        }
-        if k(Modifiers::NONE, Key::N) && !self.st.idle {
-            let name = self.st.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.st.title.clone());
-            self.set_osd(name);
-        }
-        if k(Modifiers::NONE, Key::Y) {
-            self.cmd(&["sub-seek", "-1"]);
-        }
-        if k(Modifiers::NONE, Key::U) {
-            self.cmd(&["sub-seek", "1"]);
-        }
-        if k(Modifiers::NONE, Key::B) {
-            // boss key: pause and get out of sight
-            self.mpv.set_flag("pause", true);
-            if self.fullscreen {
-                self.toggle_fullscreen(ctx);
-            }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-        }
-    }
-
     fn dropped_files(&mut self, ctx: &egui::Context) {
         let files: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         // a video first, then any subtitle that came with it
@@ -2026,10 +1815,10 @@ impl Player {
         }
         // right-click: the whole menu, as MPC-HC's IDR_POPUP
         resp.context_menu(|ui| {
-            if ui.add(egui::Button::new(if self.st.paused || self.st.idle { "Play" } else { "Pause" }).shortcut_text("Space")).clicked() {
+            if ui.add(egui::Button::new(if self.st.paused || self.st.idle { "Play" } else { "Pause" }).shortcut_text(self.key("play_pause"))).clicked() {
                 self.play_pause();
             }
-            if ui.add(egui::Button::new(if self.fullscreen { "Exit Full Screen" } else { "Full Screen" }).shortcut_text(sc("Alt+Enter"))).clicked() {
+            if ui.add(egui::Button::new(if self.fullscreen { "Exit Full Screen" } else { "Full Screen" }).shortcut_text(self.key("fullscreen"))).clicked() {
                 let c = ui.ctx().clone();
                 self.toggle_fullscreen(&c);
             }

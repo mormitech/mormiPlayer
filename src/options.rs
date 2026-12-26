@@ -17,6 +17,7 @@ pub enum Page {
     Subtitles,
     Tweaks,
     Mouse,
+    Keys,
     Advanced,
 }
 
@@ -27,6 +28,7 @@ const PAGES: &[(Page, &str)] = &[
     (Page::Subtitles, "Subtitles"),
     (Page::Tweaks, "Tweaks"),
     (Page::Mouse, "Mouse"),
+    (Page::Keys, "Keys"),
     (Page::Advanced, "Advanced"),
 ];
 
@@ -42,6 +44,9 @@ pub struct OptionsDlg {
     /// a line under the page: what the last button did
     note: Option<String>,
     confirm_reset: bool,
+    /// Keys page: the search text, and the command waiting for a key press
+    key_filter: String,
+    recording: Option<&'static str>,
 }
 
 /// Code pages for subtitles without a byte-order mark (MPC-HC's list, the common ones).
@@ -104,7 +109,7 @@ fn ms_field(ui: &mut egui::Ui, v: &mut u32) {
 impl Player {
     pub(super) fn open_options(&mut self, page: Option<Page>) {
         let page = page.or(self.options.as_ref().map(|o| o.page)).unwrap_or(Page::Player);
-        self.options = Some(OptionsDlg { page, draft: self.set.clone(), portable: paths::portable_dir().is_some(), note: None, confirm_reset: false });
+        self.options = Some(OptionsDlg { page, draft: self.set.clone(), portable: paths::portable_dir().is_some(), note: None, confirm_reset: false, key_filter: String::new(), recording: None });
     }
 
     /// Pushes the settings that live in mpv (languages, subtitle search, loop, resume).
@@ -126,6 +131,7 @@ impl Player {
         m.set_str("resume-playback", if resume { "yes" } else { "no" });
         m.set_str("save-position-on-quit", if resume { "yes" } else { "no" });
         m.set_str("ytdl-format", &super::ytdl_format(s.web_height));
+        self.keys = super::keys::bindings(&s.keys);
     }
 
     /// After a file opened: the Options that act per file.
@@ -403,6 +409,7 @@ impl Player {
                     ui.end_row();
                 });
             }
+            Page::Keys => keys_page(ui, dlg),
             Page::Advanced => {
                 ui.heading("Advanced");
                 ui.label("Every setting, as kept in settings.json.");
@@ -560,4 +567,87 @@ fn register_windows(on: bool) -> Result<usize, String> {
         n += ok as usize;
     }
     Ok(n)
+}
+
+/// Options → Keys: every command with its keys, as text ("Ctrl+O, F11") or recorded.
+fn keys_page(ui: &mut egui::Ui, dlg: &mut OptionsDlg) {
+    use super::keys::{self, COMMANDS};
+    ui.heading("Keys");
+    ui.label("Keys are separated by commas. Ctrl is ⌘ on macOS. Record takes the next key you press.");
+    ui.horizontal(|ui| {
+        ui.label("Search:");
+        ui.add(egui::TextEdit::singleline(&mut dlg.key_filter).desired_width(200.0));
+        if ui.button("Reset All Keys").clicked() {
+            dlg.draft.keys.clear();
+            dlg.recording = None;
+        }
+    });
+    let mut own: std::collections::BTreeMap<String, Vec<String>> = serde_json::from_str(&dlg.draft.keys).unwrap_or_default();
+    let mut changed = false;
+    // a key pressed while recording goes to that command
+    if let Some(id) = dlg.recording {
+        let pressed = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Key { key, pressed: true, modifiers, .. } if *key != egui::Key::Escape => Some(keys::combo_of(*key, *modifiers)),
+                _ => None,
+            })
+        });
+        if let Some(c) = pressed {
+            let cmd = COMMANDS.iter().find(|c| c.id == id).unwrap();
+            let list = own.entry(id.to_string()).or_insert_with(|| keys::defaults(cmd));
+            let n = keys::name(c);
+            if !list.contains(&n) {
+                list.push(n);
+            }
+            dlg.recording = None;
+            changed = true;
+        }
+    }
+    let f = dlg.key_filter.to_lowercase();
+    egui::Grid::new("keys").num_columns(3).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
+        for cmd in COMMANDS {
+            if !f.is_empty() && !cmd.label.to_lowercase().contains(&f) && !own.get(cmd.id).map_or(keys::defaults(cmd), |v| v.clone()).join(", ").to_lowercase().contains(&f) {
+                continue;
+            }
+            ui.label(cmd.label);
+            let mut text = own.get(cmd.id).map_or_else(|| keys::defaults(cmd), |v| v.clone()).join(", ");
+            let custom = own.contains_key(cmd.id);
+            let r = ui.add_sized([220.0, 20.0], egui::TextEdit::singleline(&mut text).text_color_opt(custom.then_some(egui::Color32::from_rgb(0x9f, 0xc4, 0xf0))));
+            if r.changed() {
+                own.insert(cmd.id.to_string(), text.split(',').map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect());
+                changed = true;
+            }
+            if r.lost_focus() {
+                // written the way the player writes keys, and unknown keys dropped
+                if let Some(list) = own.get_mut(cmd.id) {
+                    *list = list.iter().filter_map(|k| keys::parse(k).map(keys::name)).collect();
+                    changed = true;
+                }
+            }
+            ui.horizontal(|ui| {
+                let rec = dlg.recording == Some(cmd.id);
+                if ui.selectable_label(rec, if rec { "Press a key…" } else { "Record" }).clicked() {
+                    dlg.recording = if rec { None } else { Some(cmd.id) };
+                }
+                if ui.add_enabled(custom, egui::Button::new("Default")).clicked() {
+                    own.remove(cmd.id);
+                    changed = true;
+                }
+            });
+            ui.end_row();
+        }
+    });
+    // only what differs from the defaults is kept
+    own.retain(|id, v| COMMANDS.iter().find(|c| c.id == id).is_some_and(|c| keys::defaults(c) != *v));
+    if changed || dlg.draft.keys.is_empty() != own.is_empty() {
+        dlg.draft.keys = if own.is_empty() { String::new() } else { serde_json::to_string(&own).unwrap_or_default() };
+    }
+    let clashes = keys::clashes(&keys::bindings(&dlg.draft.keys));
+    if !clashes.is_empty() {
+        ui.add_space(6.0);
+        ui.colored_label(egui::Color32::from_rgb(0xe8, 0xb0, 0x60), "Keys used twice (the first command in the list gets the key):");
+        for (k, ids) in clashes {
+            ui.label(format!("{}: {}", super::sc(&keys::name(k)), ids.iter().map(|i| keys::label(i)).collect::<Vec<_>>().join(", ")));
+        }
+    }
 }

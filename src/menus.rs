@@ -81,13 +81,11 @@ impl Player {
     fn file_menu(&mut self, m: &mut dyn Menu) {
         let ctx = m.ctx();
         let idle = self.st.idle;
-        // ⌘Q is Quit on macOS
-        let quick = if cfg!(target_os = "macos") { String::new() } else { sc("Ctrl+Q") };
-        if m.item("Quick Open File…", &quick, true) {
+        if m.item("Quick Open File…", &self.key("quick_open"), true) {
             self.open_dialog();
         }
         m.sep();
-        if m.item("Open File/URL…", &sc("Ctrl+O"), true) {
+        if m.item("Open File/URL…", &self.key("open_file"), true) {
             self.open_url_dialog();
         }
         if m.item("Open Directory…", "", true) {
@@ -113,28 +111,28 @@ impl Player {
                 self.set.recent.clear();
             }
         });
-        if m.item("Close", &sc("Ctrl+C"), !idle) {
+        if m.item("Close", &self.key("close"), !idle) {
             self.close_file();
         }
-        if m.item("Reopen", &sc("Ctrl+E"), self.st.path.is_some()) {
+        if m.item("Reopen", &self.key("reopen"), self.st.path.is_some()) {
             self.reopen();
         }
         m.sep();
-        if m.item("Save Image…", &sc("Alt+I"), !idle) {
+        if m.item("Save Image…", &self.key("save_image"), !idle) {
             self.save_image_dialog();
         }
-        if m.item("Save Image (Auto)", "F5", !idle) {
+        if m.item("Save Image (Auto)", &self.key("save_image_auto"), !idle) {
             self.save_image_auto();
         }
         if m.item("Copy Image to Clipboard", "", !idle) {
             self.copy_image();
         }
-        if m.item("Add to Playlist from Clipboard", &sc("Ctrl+V"), true) {
+        if m.item("Add to Playlist from Clipboard", &self.key("paste_playlist"), true) {
             self.paste_to_playlist();
         }
         m.sep();
         m.sub("Subtitles", true, &mut |m| {
-            if m.item("Load Subtitles…", &sc("Ctrl+L"), !idle) {
+            if m.item("Load Subtitles…", &self.key("load_subs"), !idle) {
                 self.subtitle_dialog();
             }
             let ext = self.st.tracks.iter().any(|t| t.kind == "sub" && t.selected && t.external);
@@ -146,21 +144,20 @@ impl Player {
             self.audio_dialog();
         }
         m.sep();
-        if m.item("Properties", "Shift+F10", !idle) {
+        if m.item("Properties", &self.key("properties"), !idle) {
             let t = self.properties();
             self.dialog("Properties", t, &[("OK", Act::Close)]);
         }
-        let trash_key = if cfg!(target_os = "macos") { "⌘⌫" } else { "Del" };
-        if m.item("Move to Trash…", trash_key, self.st.path.as_ref().is_some_and(|p| p.is_file())) {
+        if m.item("Move to Trash…", &self.key("trash"), self.st.path.as_ref().is_some_and(|p| p.is_file())) {
             self.ask_trash();
         }
-        if m.item("Open File Location", &sc("Ctrl+Shift+F10"), self.st.path.is_some()) {
+        if m.item("Open File Location", &self.key("open_location"), self.st.path.is_some()) {
             self.open_location();
         }
         if !m.native() {
             // in the macOS menu bar Quit is in the application menu
             m.sep();
-            if m.item("Exit", &sc("Alt+X"), true) {
+            if m.item("Exit", &self.key("exit"), true) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
@@ -168,7 +165,7 @@ impl Player {
 
     fn view_menu(&mut self, m: &mut dyn Menu) {
         let ctx = m.ctx();
-        if m.check("Caption & Menu", &sc("Ctrl+0"), self.caption, true) {
+        if m.check("Caption & Menu", &self.key("caption"), self.caption, true) {
             self.toggle_caption(&ctx);
         }
         for (label, v) in [
@@ -192,24 +189,24 @@ impl Player {
             }
         }
         m.sep();
-        if !m.native() && m.item("Options…", "O", true) {
+        if !m.native() && m.item("Options…", &self.key("options"), true) {
             // in the macOS menu bar Options… is Settings… in the application menu (⌘,)
             self.open_options(None);
         }
         m.sep();
-        if m.check("Full Screen", "F", self.fullscreen, true) {
+        if m.check("Full Screen", &self.key("fullscreen"), self.fullscreen, true) {
             self.toggle_fullscreen(&ctx);
         }
         m.sub("Zoom", true, &mut |m| {
-            for (label, f, key) in [("25%", 0.25, "Alt+`"), ("50%", 0.5, "Alt+1"), ("100%", 1.0, "Alt+2"), ("200%", 2.0, "Alt+3")] {
-                if m.item(label, &sc(key), true) {
+            for (label, f, id) in [("25%", 0.25, "zoom_25"), ("50%", 0.5, "zoom_50"), ("100%", 1.0, "zoom_100"), ("200%", 2.0, "zoom_200")] {
+                if m.item(label, &self.key(id), true) {
                     self.zoom(&ctx, f);
                 }
             }
-            if m.item("Auto Fit", &sc("Alt+4"), true) {
+            if m.item("Auto Fit", &self.key("auto_fit"), true) {
                 self.auto_fit(&ctx, false);
             }
-            if m.item("Auto Fit (Larger Only)", &sc("Alt+5"), true) {
+            if m.item("Auto Fit (Larger Only)", &self.key("auto_fit_larger"), true) {
                 self.auto_fit(&ctx, true);
             }
         });
@@ -245,7 +242,7 @@ impl Player {
             }
         });
         m.sep();
-        if m.check("Always on Top", &sc("Ctrl+A"), self.on_top == OnTop::Always, true) {
+        if m.check("Always on Top", &self.key("on_top"), self.on_top == OnTop::Always, true) {
             self.on_top = if self.on_top == OnTop::Always { OnTop::Default } else { OnTop::Always };
         }
         m.sub("On Top", true, &mut |m| {
@@ -259,16 +256,16 @@ impl Player {
 
     fn play_menu(&mut self, m: &mut dyn Menu) {
         let idle = self.st.idle;
-        if m.item(if self.st.paused || idle { "Play" } else { "Pause" }, "Space", true) {
+        if m.item(if self.st.paused || idle { "Play" } else { "Pause" }, &self.key("play_pause"), true) {
             self.play_pause();
         }
-        if m.item("Stop", ".", !idle) {
+        if m.item("Stop", &self.key("stop"), !idle) {
             self.stop();
         }
-        if m.item("Frame Step", &sc("Ctrl+Right"), !idle) {
+        if m.item("Frame Step", &self.key("frame_step"), !idle) {
             self.cmd(&["frame-step"]);
         }
-        if m.item("Frame Step Back", &sc("Ctrl+Left"), !idle) {
+        if m.item("Frame Step Back", &self.key("frame_back"), !idle) {
             self.cmd(&["frame-back-step"]);
         }
         m.sub("Repeat", true, &mut |m| {
@@ -295,10 +292,10 @@ impl Player {
             if m.item("A-B (Reset)", "", !idle) {
                 self.ab_reset();
             }
-            if m.item("A-B (Mark A)", "[", !idle) {
+            if m.item("A-B (Mark A)", &self.key("ab_a"), !idle) {
                 self.ab_mark(true);
             }
-            if m.item("A-B (Mark B)", "]", !idle) {
+            if m.item("A-B (Mark B)", &self.key("ab_b"), !idle) {
                 self.ab_mark(false);
             }
         });
@@ -320,13 +317,13 @@ impl Player {
                 m.note(&format!("Source: {src:.3} fps"));
             }
         });
-        if m.item("Decrease Rate", &sc("Ctrl+Down"), true) {
+        if m.item("Decrease Rate", &self.key("rate_down"), true) {
             self.step_rate(false);
         }
-        if m.item("Increase Rate", &sc("Ctrl+Up"), true) {
+        if m.item("Increase Rate", &self.key("rate_up"), true) {
             self.step_rate(true);
         }
-        if m.item("Reset Rate", &sc("Ctrl+R"), true) {
+        if m.item("Reset Rate", &self.key("rate_reset"), true) {
             self.set_speed(1.0);
         }
         m.sep();
@@ -336,13 +333,13 @@ impl Player {
         m.sub("Video Track", true, &mut |m| self.track_menu(m, "video"));
         m.sep();
         m.sub("Volume", true, &mut |m| {
-            if m.item("Up", "Up", true) {
+            if m.item("Up", &self.key("volume_up"), true) {
                 self.set_volume(self.st.volume + 5.0);
             }
-            if m.item("Down", "Down", true) {
+            if m.item("Down", &self.key("volume_down"), true) {
                 self.set_volume(self.st.volume - 5.0);
             }
-            if m.check("Mute", &sc("Ctrl+M"), self.st.mute, true) {
+            if m.check("Mute", &self.key("mute"), self.st.mute, true) {
                 self.toggle_mute();
             }
             m.sep();
@@ -365,43 +362,43 @@ impl Player {
 
     fn navigate_menu(&mut self, m: &mut dyn Menu) {
         let idle = self.st.idle;
-        if m.item("Previous", "PgUp", !idle) {
+        if m.item("Previous", &self.key("prev"), !idle) {
             self.skip(false);
         }
-        if m.item("Next", "PgDn", !idle) {
+        if m.item("Next", &self.key("next"), !idle) {
             self.skip(true);
         }
-        if m.item("Previous File", &sc("Ctrl+PgUp"), self.st.path.is_some()) {
+        if m.item("Previous File", &self.key("prev_file"), self.st.path.is_some()) {
             self.next_file(false);
         }
-        if m.item("Next File", &sc("Ctrl+PgDn"), self.st.path.is_some()) {
+        if m.item("Next File", &self.key("next_file"), self.st.path.is_some()) {
             self.next_file(true);
         }
-        if m.item("Go To…", &sc("Ctrl+G"), !idle) {
+        if m.item("Go To…", &self.key("goto"), !idle) {
             self.open_goto();
         }
         m.sub("Jump", !idle, &mut |m| {
             for (label, d, key) in [
-                ("Forward (small)", self.jump(Jump::Small), ""),
-                ("Backward (small)", -self.jump(Jump::Small), ""),
-                ("Forward (medium)", self.jump(Jump::Medium), "Right"),
-                ("Backward (medium)", -self.jump(Jump::Medium), "Left"),
-                ("Forward (large)", self.jump(Jump::Large), ""),
-                ("Backward (large)", -self.jump(Jump::Large), ""),
+                ("Forward (small)", self.jump(Jump::Small), "jump_fwd_small"),
+                ("Backward (small)", -self.jump(Jump::Small), "jump_back_small"),
+                ("Forward (medium)", self.jump(Jump::Medium), "jump_fwd"),
+                ("Backward (medium)", -self.jump(Jump::Medium), "jump_back"),
+                ("Forward (large)", self.jump(Jump::Large), "jump_fwd_large"),
+                ("Backward (large)", -self.jump(Jump::Large), "jump_back_large"),
             ] {
-                if m.item(label, key, true) {
+                if m.item(label, &self.key(key), true) {
                     self.seek_rel(d, false);
                 }
             }
             m.sep();
-            if m.item("Next Keyframe", "Shift+Right", true) {
+            if m.item("Next Keyframe", &self.key("keyframe_next"), true) {
                 self.keyframe_step(true);
             }
-            if m.item("Previous Keyframe", "Shift+Left", true) {
+            if m.item("Previous Keyframe", &self.key("keyframe_prev"), true) {
                 self.keyframe_step(false);
             }
             m.sep();
-            if m.item("Jump to Beginning", "Home", true) {
+            if m.item("Jump to Beginning", &self.key("home"), true) {
                 self.cmd(&["seek", "0", "absolute"]);
             }
         });

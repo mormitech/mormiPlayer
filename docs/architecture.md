@@ -122,7 +122,10 @@ PNGs, which are kept in git; `build.rs` puts the .ico into the .exe.
 ubuntu-24.04 (on Windows also the installer), runs the playback smoke test where a GL context
 exists (macOS; Linux under Xvfb + Mesa; Windows with Mesa's llvmpipe opengl32.dll put into a
 copy of the package; informational, since CI has no real GPU), the codec matrix on Linux, and
-on a `v*` tag publishes the packages and `SHA256SUMS.txt` as a GitHub release.
+on a `v*` tag makes a draft GitHub release with the Windows and Linux packages and
+`SHA256SUMS.txt`. The macOS package is built on a Mac, not on GitHub's macOS runners (they can
+queue for a long time): `scripts/release-mac.sh vX.Y.Z`, run at the tagged commit, builds the
+.app, plays the test clip with it, adds the zip and its checksum to the draft and publishes it.
 
 ## Testing
 
