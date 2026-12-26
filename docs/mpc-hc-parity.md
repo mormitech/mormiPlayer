@@ -39,7 +39,8 @@ mpv but were not exercised by hand.
 | Remember window size and position | eframe `persist_window` | ✅ | #14 |
 | Modern/light theme | egui dark visuals | 🟡 | #13 |
 | Boss key (B) | pauses and minimizes | ✅ | #48 |
-| Snap, title bar options, tray icon, single instance, cover art | — | ⬜ | #17, #18, #19, #77 |
+| Snap, title bar options, tray icon, cover art | — | ⬜ | #17, #18, #77 |
+| Single instance ("Use the same player for each media file") | loopback port + token; `--new` opts out; on by default, no Options switch yet (#41) | ✅ | #19 |
 
 ## File
 
@@ -48,9 +49,9 @@ mpv but were not exercised by hand.
 | Quick Open File | Ctrl+Q | file dialog | ✅ | #23 |
 | Open File/URL… | Ctrl+O | Open dialog: file or URL (prefilled from the clipboard), Browse…, dub audio file | ✅ | #22 |
 | Command line `mormiplayer FILE` | | verified | ✅ | |
-| Command line switches (/fullscreen, /start…) | | `--smoke-test`, `--screenshot`, `--version`, `--help` only | ⬜ | #69 |
+| Command line switches (/fullscreen, /start…) | | /open /play /add /new /close /fullscreen /minimized /randomize /start /startpos /sub /dub /dubdelay /mute /volume /fixedsize /help (`--name` everywhere, `/name` on Windows); Help → Command Line Switches. Not yet: /monitor, /viewpreset, /shutdown and the other end actions, /regvid… (accepted and ignored) | ✅ | #69 |
 | Drag and drop | | video opens, extra files queue, subtitle files are added | ✅ | |
-| Open with / double-click in Finder | | Info.plist types; open-documents event not handled | ⬜ | #34 |
+| Open with / double-click in Finder, Explorer, file managers | | macOS open-documents Apple Event; Windows installer registers Open with; Linux `install.sh` | ✅ | #34 |
 | Open Directory | | the folder's media files, natural order, as the playlist | ✅ | #24 |
 | Open DVD/BD, Open Disc, Open Device | | — | ⬜ | #25, #11 |
 | Recent Files | | last 20, Clear Recent Files; kept in settings.json | 🟡 (no history dialog) | #20 |
@@ -64,7 +65,7 @@ mpv but were not exercised by hand.
 | Properties | Shift+F10 | file, format, codecs, hwdec, tracks | 🟡 (no tabs/MediaInfo) | #32 |
 | Open File Location | Ctrl+Shift+F10 | Finder / Explorer / file manager | ✅ | #33 |
 | Exit | Alt+X | ✅ | ✅ | |
-| File associations (Options → Formats) | | — | ⬜ | #35 |
+| File associations (Options → Formats) | | registered by the packages from `packaging/formats.tsv` (Info.plist, .desktop, installer: Open with, Default apps, "Add to mormiPlayer playlist"); the in-app Formats page waits for Options (#41) | 🟡 | #35 |
 
 ## View
 
@@ -156,7 +157,7 @@ mpv but were not exercised by hand.
 
 H.264/MP4 (VideoToolbox), HEVC/MKV, MPEG-4 ASP (DivX/Xvid)/AVI, MPEG-2/TS, MPEG-1/MPG,
 H.263/3GP, VP8/WebM, VP9/WebM, AV1/MKV, FLV1/FLV, ProRes/MOV: ✅.
-Theora/OGG: decoder present, untested (#88).
+Theora/OGG: decoder present; CI's Linux codec matrix encodes and plays a Theora sample (#88).
 
 ## Packaging and platforms
 
@@ -164,9 +165,10 @@ Theora/OGG: decoder present, untested (#88).
 |---|---|---|
 | macOS arm64 .app with libmpv + FFmpeg bundled (no Homebrew loaded, verified) | ✅ | |
 | Linux x64 tar.gz with bundled `lib/` (smoke test passes in CI under Xvfb + Mesa) | ✅ (needs glibc ≥ 2.39) | #85 (AppImage) |
-| Windows x64 zip with libmpv-2.dll (builds and packages in CI, not run) | 🟡 | #84, #83 |
+| Windows x64 zip with libmpv-2.dll, and an Inno Setup installer; CI plays the test clip on Windows with Mesa's software OpenGL (D3D11 hardware decoding not tried on a real GPU) | ✅ | #84, #83 |
 | macOS Intel/universal, notarization | ⬜ | #81, #82 |
-| App icon, native macOS menu bar | ⬜ | #86, #87 |
+| App icon (window, .app, .exe, .desktop) | ✅ | #86 |
+| Native macOS menu bar | ⬜ | #87 |
 | Media keys / Now Playing | ⬜ | #79 |
 | Keep the display awake while a video plays (keepawake: IOKit, SetThreadExecutionState, D-Bus inhibit) | ✅ | #80 |
 | DirectShow filters, EVR/madVR renderers, Logitech LCD… | ➖ | #89 |

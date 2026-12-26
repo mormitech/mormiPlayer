@@ -14,6 +14,7 @@ use eframe::{
 };
 
 use crate::{
+    cmdline, instance,
     folder,
     mpv::{self, Mpv, Track},
     remind,
@@ -26,7 +27,7 @@ use crate::{
 pub const VIDEO_EXTS: &[&str] = &[
     "mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mts", "mpg", "mpeg", "vob", "ogv", "ogg", "ogm",
     "flv", "wmv", "asf", "3gp", "divx", "xvid", "rm", "rmvb", "mxf", "y4m", "h264", "h265", "hevc", "mp3",
-    "flac", "m4a", "aac", "opus", "wav", "mka",
+    "flac", "m4a", "aac", "opus", "wav", "mka", "mk3d", "3g2", "oga", "ac3", "dts", "wma", "m3u", "m3u8", "pls",
 ];
 pub const SUB_EXTS: &[&str] = &["srt", "ass", "ssa", "sub", "idx", "vtt", "sup", "smi", "txt", "lrc"];
 pub const AUDIO_EXTS: &[&str] = &["mka", "ac3", "eac3", "dts", "aac", "m4a", "mp3", "flac", "opus", "ogg", "wav", "thd"];
@@ -156,6 +157,7 @@ pub struct Player {
     /// a file to open once the video output is ready (libmpv's vo needs the render context)
     pending_open: Option<PathBuf>,
     screenshot: Option<PathBuf>,
+    report: Option<PathBuf>,
     screenshot_asked: bool,
     shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
     last_title: String,
@@ -167,6 +169,10 @@ pub struct Player {
     last_sub_text: String,
     awake: Option<keepawake::KeepAwake>,
     trash_target: Option<PathBuf>,
+    /// --close: quit when playback ends
+    close_at_end: bool,
+    /// when files last came from another start, to gather a multi-file open into one playlist
+    last_forward: Option<Instant>,
 }
 
 impl Player {
@@ -256,7 +262,8 @@ impl Player {
             smoke_loaded: false,
             smoke_error: None,
             pending_open: None,
-            screenshot: args.screenshot,
+            screenshot: args.screenshot.clone(),
+            report: args.report.clone(),
             screenshot_asked: false,
             shot: Arc::default(),
             last_title: String::new(),
@@ -267,11 +274,15 @@ impl Player {
             last_sub_text: String::new(),
             awake: None,
             trash_target: None,
+            close_at_end: false,
+            last_forward: None,
         };
         if p.set.normalize {
             p.cmd(&["af", "add", NORMALIZE]);
         }
-        p.pending_open = args.file;
+        instance::set_context(&cc.egui_ctx);
+        // the player's own command line goes through the same queue as forwarded ones
+        instance::push(instance::Request { args, forwarded: false });
         Ok(p)
     }
 
@@ -483,6 +494,99 @@ impl Player {
             if self.smoke.is_none() {
                 self.set.add_recent(t);
             }
+        }
+    }
+
+    /// Carries out a command line (cmdline.rs): this run's own, or one handed over by another
+    /// start of the program or by the system (instance.rs).
+    fn apply_request(&mut self, ctx: &egui::Context, r: instance::Request) {
+        let a = r.args;
+        if r.forwarded {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            if let Some((w, h)) = a.fixed_size {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(w, h)));
+            }
+        }
+        if a.help {
+            self.dialog("Command Line Switches", cmdline::HELP, &[("OK", Act::Close)]);
+        }
+        if a.fullscreen && !self.fullscreen {
+            self.toggle_fullscreen(ctx);
+        }
+        if a.minimized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+        if a.close {
+            self.close_at_end = true;
+        }
+        if let Some(v) = a.volume {
+            self.set_volume(v);
+        }
+        if a.mute && !self.st.mute {
+            self.toggle_mute();
+        }
+        // several files picked in Explorer or a file manager can arrive as one start each:
+        // the ones that follow the first within a moment join its playlist
+        let gather = r.forwarded && self.last_forward.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+        if r.forwarded && !a.files.is_empty() {
+            self.last_forward = Some(Instant::now());
+        }
+        let (subs, media): (Vec<PathBuf>, Vec<PathBuf>) = a.files.iter().cloned().partition(|p| {
+            SUB_EXTS.contains(&p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase().as_str())
+        });
+        let append = (a.add || gather) && !self.st.idle;
+        for (i, f) in media.iter().enumerate() {
+            let target = f.to_string_lossy().into_owned();
+            if i == 0 && !append {
+                let mut opts = Vec::new();
+                if let Some(s) = a.start {
+                    opts.push(format!("start={s}"));
+                }
+                for d in &a.dubs {
+                    let d = d.to_string_lossy();
+                    opts.push(format!("audio-files-append=%{}%{d}", d.len()));
+                }
+                for s in a.subs.iter().chain(subs.iter()) {
+                    let s = s.to_string_lossy();
+                    opts.push(format!("sub-files-append=%{}%{s}", s.len()));
+                }
+                self.error = None;
+                self.save_position();
+                if opts.is_empty() {
+                    self.cmd(&["loadfile", &target, "replace"]);
+                } else {
+                    self.cmd(&["loadfile", &target, "replace", "-1", &opts.join(",")]);
+                }
+                self.st.path = (!target.contains("://")).then(|| f.clone());
+                if self.smoke.is_none() {
+                    self.set.add_recent(&target);
+                }
+            } else {
+                self.cmd(&["loadfile", &target, "append"]);
+            }
+        }
+        if media.is_empty() && !self.st.idle {
+            // subtitles or dubs alone go to what is playing
+            for s in a.subs.iter().chain(subs.iter()) {
+                self.load_subtitle(s);
+            }
+            for d in &a.dubs {
+                self.cmd(&["audio-add", &d.to_string_lossy(), "select"]);
+            }
+        }
+        if let Some(d) = a.audio_delay {
+            self.mpv.set_f64("audio-delay", d);
+        }
+        if a.randomize {
+            self.cmd(&["playlist-shuffle"]);
+        }
+        if !media.is_empty() && !append {
+            self.mpv.set_flag("pause", a.open_only && !a.play);
+        }
+        if append && !media.is_empty() {
+            self.set_osd(format!("Added to the playlist: {}", media.len()));
+            self.set.show_playlist = true;
         }
     }
 
@@ -985,6 +1089,10 @@ impl Player {
             return;
         }
         ctx.data_mut(|d| d.insert_temp(key, path.clone()));
+        if self.close_at_end {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         match self.set.after_playback.as_str() {
             "exit" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             "next" => {
@@ -1285,7 +1393,15 @@ impl Player {
             "error": self.smoke_error,
             "tracks": tracks,
         });
-        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+        let text = serde_json::to_string_pretty(&out).unwrap_or_default();
+        match &self.report {
+            Some(path) => {
+                if let Err(e) = std::fs::write(path, format!("{text}\n")) {
+                    eprintln!("report: {e}");
+                }
+            }
+            None => println!("{text}"),
+        }
         std::process::exit(if ok { 0 } else { 1 });
     }
 
@@ -1875,6 +1991,9 @@ impl Player {
             self.remind = remind::set(r);
         }
         ui.separator();
+        if ui.button("Command Line Switches…").clicked() {
+            self.dialog("Command Line Switches", cmdline::HELP, &[("OK", Act::Close)]);
+        }
         if ui.button("About mormiPlayer").clicked() {
             self.dialog(
                 "About mormiPlayer",
@@ -2229,6 +2348,14 @@ impl eframe::App for Player {
             self.watch_subtitles();
         }
         self.housekeeping();
+        // command lines (this run's, other starts', Finder's) wait until the video output is up
+        if self.video.lock().unwrap().is_ready() {
+            for r in instance::take() {
+                self.apply_request(&ctx, r);
+            }
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
         if self.pending_open.is_some() && self.video.lock().unwrap().is_ready() {
             let f = self.pending_open.take().unwrap();
             self.open(&f);
@@ -2444,9 +2571,19 @@ fn aspect_eq(preset: &str, cur: &str) -> bool {
     matches!((n(preset), n(cur)), (Some(a), Some(b)) if (a - b).abs() < 0.01)
 }
 
+/// The window and taskbar icon (packaging/icon).
+pub fn app_icon() -> Option<egui::IconData> {
+    let (w, h, rgba) = decode_png(std::io::Cursor::new(include_bytes!("../packaging/icon/mormiplayer-256.png"))).ok()?;
+    Some(egui::IconData { rgba, width: w as u32, height: h as u32 })
+}
+
 fn read_png(path: &Path) -> Result<(usize, usize, Vec<u8>), String> {
     let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
-    let mut dec = png::Decoder::new(std::io::BufReader::new(f));
+    decode_png(std::io::BufReader::new(f))
+}
+
+fn decode_png(r: impl std::io::BufRead + std::io::Seek) -> Result<(usize, usize, Vec<u8>), String> {
+    let mut dec = png::Decoder::new(r);
     dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut r = dec.read_info().map_err(|e| e.to_string())?;
     let mut buf = vec![0; r.output_buffer_size()];
@@ -2495,6 +2632,21 @@ pub fn fmt_time(t: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn registered_formats_open() {
+        // every type the packages register for (packaging/formats.tsv) is one the player opens
+        for line in include_str!("../packaging/formats.tsv").lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
+            let ext = line.split('\t').next().unwrap();
+            assert!(super::VIDEO_EXTS.contains(&ext), "{ext} is registered but not in VIDEO_EXTS");
+        }
+    }
+
+    #[test]
+    fn icon() {
+        let i = super::app_icon().unwrap();
+        assert_eq!((i.width, i.height), (256, 256));
+    }
+
     use super::*;
     #[test]
     fn goto_times() {

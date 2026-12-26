@@ -1,0 +1,43 @@
+# The file types mormiPlayer registers for (Finder, Explorer, file managers): extension,
+# kind (video/audio/playlist) and MIME type. make-app.sh, bundle.sh and the Windows
+# installer read this list; a test in ui.rs checks that the player opens every one.
+mkv	video	video/x-matroska
+mk3d	video	video/x-matroska
+mp4	video	video/mp4
+m4v	video	video/x-m4v
+avi	video	video/x-msvideo
+divx	video	video/divx
+mov	video	video/quicktime
+webm	video	video/webm
+ts	video	video/mp2t
+m2ts	video	video/mp2t
+mts	video	video/mp2t
+mpg	video	video/mpeg
+mpeg	video	video/mpeg
+vob	video	video/mpeg
+ogv	video	video/ogg
+ogm	video	video/ogg
+flv	video	video/x-flv
+wmv	video	video/x-ms-wmv
+asf	video	video/x-ms-asf
+3gp	video	video/3gpp
+3g2	video	video/3gpp2
+rm	video	application/vnd.rn-realmedia
+rmvb	video	application/vnd.rn-realmedia-vbr
+mxf	video	application/mxf
+y4m	video	video/x-yuv4mpeg
+mp3	audio	audio/mpeg
+flac	audio	audio/flac
+m4a	audio	audio/mp4
+aac	audio	audio/aac
+opus	audio	audio/opus
+ogg	audio	audio/ogg
+oga	audio	audio/ogg
+wav	audio	audio/x-wav
+mka	audio	audio/x-matroska
+ac3	audio	audio/ac3
+dts	audio	audio/vnd.dts
+wma	audio	audio/x-ms-wma
+m3u	playlist	audio/x-mpegurl
+m3u8	playlist	application/vnd.apple.mpegurl
+pls	playlist	audio/x-scpls

@@ -32,6 +32,8 @@ pub struct Settings {
     pub sub_to_clipboard: bool,
     /// even out loud and quiet parts (mpv dynaudnorm)
     pub normalize: bool,
+    /// one player for every file opened (MPC-HC "Use the same player for each media file")
+    pub single_instance: bool,
 }
 
 impl Default for Settings {
@@ -50,6 +52,7 @@ impl Default for Settings {
             hide_pointer: true,
             sub_to_clipboard: false,
             normalize: false,
+            single_instance: true,
         }
     }
 }
@@ -79,6 +82,7 @@ impl Settings {
             hide_pointer: b("hide_pointer", d.hide_pointer),
             sub_to_clipboard: b("sub_to_clipboard", d.sub_to_clipboard),
             normalize: b("normalize", d.normalize),
+            single_instance: b("single_instance", d.single_instance),
         }
     }
 
@@ -97,6 +101,7 @@ impl Settings {
             "hide_pointer": self.hide_pointer,
             "sub_to_clipboard": self.sub_to_clipboard,
             "normalize": self.normalize,
+            "single_instance": self.single_instance,
         })
     }
 

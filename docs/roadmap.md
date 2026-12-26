@@ -12,6 +12,10 @@ work through them and why. Done tickets are in `docs/mpc-hc-parity.md`.
 
 #89 (DirectShow / Windows-renderer-only features) is not planned and has no milestone.
 
+**Progress (0.5.0):** done: #84 (Windows runs, checked in CI with software OpenGL), #34, #19,
+#69, #86, #83, #88; #35 partly (the packages register the types, the in-app Formats page waits
+for #41). Left: #74 and #90 need the published release; #82 needs an Apple Developer ID.
+
 ## Critical path
 
 The longest chain of tickets where each one waits on the one before:
