@@ -100,6 +100,8 @@ settings! {
     show_controls: bool = true,
     show_status: bool = true,
     show_playlist: bool = false,
+    /// the playlist panel docks on the left instead of the right (MPC-BE)
+    playlist_left: bool = false,
     /// status bar shows the time left instead of the time played (MPC-BE)
     remaining_time: bool = false,
     /// status bar shows milliseconds (MPC-BE)

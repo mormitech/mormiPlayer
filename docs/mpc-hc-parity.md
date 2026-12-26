@@ -29,7 +29,7 @@ mpv but were not exercised by hand.
 | Caption & Menu (Ctrl+0) | hides menu bar and title bar; dragging the video moves the window, with or without them | ✅ | #5 |
 | View presets Minimal / Compact / Normal (1/2/3) | — | ⬜ | #4 |
 | Information / Statistics panels (Ctrl+3 / Ctrl+4) | — | ⬜ | #6, #7 |
-| Playlist panel (Ctrl+7) | right panel: double-click plays, Add…, Shuffle, Clear, Save .m3u, context menu Play/Move Up/Move Down/Remove; .m3u/.pls open as playlists (mpv) | 🟡 (no drag reorder, sort, .mpcpl) | #8 |
+| Playlist panel (Ctrl+7) | side panel: double-click plays, drag to reorder, Add…, Clear, Save .m3u, context menu Play/Move Up/Move Down/Remove/Copy Path/Open Containing Folder; .m3u/.pls open as playlists (mpv) | 🟡 (no .mpcpl) | #8 |
 | Subresync / Navigation / Capture panels | — | ⬜ | #9, #10, #11 |
 | OSD messages | volume, rate, tracks, delays, A-B, file name (N), time (Ctrl+I) | 🟡 (no OSD font options) | #15 |
 | Window title "file - player" | ✅ | ✅ | |
@@ -189,7 +189,7 @@ with MPC-HC's. These features exist only in MPC-BE and are labelled
 | YouTube / web video through yt-dlp (found on PATH, Homebrew, ~/.local/bin or next to the player), height limit in the Open dialog (verified: YouTube 1080p) | 🟡 (yt-dlp not bundled; no fps/HDR/language preferences) | #91 |
 | History window: search, Enter plays, remove, copy paths | ⬜ | #92 |
 | Multiple playlists in tabs, folder (Explorer) playlist | ⬜ | #93 |
-| Playlist sort, randomize/restore, remove missing, clipboard, search bar, dock position | ⬜ | #94 |
+| Playlist sort (name, path, date, size, reverse), randomize/restore, remove missing, clipboard, search bar, dock left/right | ✅ (no trash from the list, no float) | #94 |
 | Copy frame to clipboard (File menu), add to playlist from clipboard (Ctrl+V: paths, file:// and stream URLs) | ✅ | #95 |
 | File → Load Audio…, auto-load same-name audio next to the video and in `fandub/`, `audio/` (verified) | ✅ | #96 |
 | Sound processing: channel mixer, bass to LFE, center level, gain, filter presets | ⬜ | #97 |

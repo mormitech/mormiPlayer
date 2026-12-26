@@ -37,6 +37,8 @@ src/paths.rs    the config folder, portable when mormiPlayer-settings/ sits next
 src/menus.rs    File … Help, written once against a small Menu trait, drawn by egui
 src/macmenu.rs  macOS: the same menus in the system menu bar (muda), kept in step with the player
 src/dialogs.rs  dialogs (Open, Go To, Options, messages) in windows of their own (egui viewports)
+src/keys.rs     the commands, their default keys and the user's own (Options → Keys)
+src/playlist.rs the playlist panel: search, sort, randomize/restore, clipboard, drag to reorder
 src/settings.rs settings.json: Recent Files and every setting, declared once by a macro
 src/options.rs  View → Options: the pages, OK / Cancel / Apply on a copy of the settings
 src/folder.rs   previous/next media file in the folder, natural sort order

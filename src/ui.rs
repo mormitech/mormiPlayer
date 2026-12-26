@@ -21,6 +21,8 @@ mod dialogs;
 mod menus;
 #[path = "keys.rs"]
 mod keys;
+#[path = "playlist.rs"]
+mod playlist;
 #[cfg(target_os = "macos")]
 #[path = "macmenu.rs"]
 mod macmenu;
@@ -216,6 +218,8 @@ pub struct Player {
     options: Option<options::OptionsDlg>,
     /// a click on the video waiting to see whether a second one makes it a double click
     pending_click: Option<Instant>,
+    /// the playlist panel's search text
+    pl_filter: String,
     /// the next open() is one of several files given together: no folder around it
     no_folder_once: bool,
     /// when the playback position was last written (see housekeeping)
@@ -358,6 +362,7 @@ impl Player {
             last_forward: None,
             options: None,
             pending_click: None,
+            pl_filter: String::new(),
             no_folder_once: false,
             position_saved: Instant::now(),
             was_paused: false,
@@ -1275,77 +1280,6 @@ impl Player {
         }
     }
 
-    fn playlist_panel(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.strong("Playlist");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Hide").on_hover_text("Ctrl+7").clicked() {
-                    self.set.show_playlist = false;
-                }
-            });
-        });
-        ui.horizontal_wrapped(|ui| {
-            if ui.small_button("Add…").clicked() {
-                if let Some(files) = rfd::FileDialog::new().add_filter("Media files", VIDEO_EXTS).pick_files() {
-                    for f in files {
-                        let p = f.to_string_lossy().into_owned();
-                        if self.st.idle {
-                            self.open(&f);
-                        } else {
-                            self.cmd(&["loadfile", &p, "append"]);
-                        }
-                    }
-                }
-            }
-            if ui.small_button("Shuffle").clicked() {
-                self.cmd(&["playlist-shuffle"]);
-            }
-            if ui.small_button("Clear").on_hover_text("Removes every entry but the playing one").clicked() {
-                self.cmd(&["playlist-clear"]);
-            }
-            if ui.small_button("Save…").clicked() {
-                self.save_playlist();
-            }
-        });
-        ui.separator();
-        let n = self.mpv.get_i64("playlist-count").unwrap_or(0);
-        let cur = self.mpv.get_i64("playlist-pos").unwrap_or(-1);
-        let mut action: Option<(&str, i64)> = None;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            for i in 0..n {
-                let f = self.mpv.get_str(&format!("playlist/{i}/filename")).unwrap_or_default();
-                let title = self.mpv.get_str(&format!("playlist/{i}/title")).unwrap_or_else(|| {
-                    Path::new(&f).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(f.clone())
-                });
-                let r = ui.add(egui::Button::selectable(i == cur, format!("{}. {title}", i + 1)).truncate()).on_hover_text(&f);
-                if r.double_clicked() {
-                    action = Some(("play", i));
-                }
-                r.context_menu(|ui| {
-                    if ui.button("Play").clicked() {
-                        action = Some(("play", i));
-                    }
-                    if ui.add_enabled(i > 0, egui::Button::new("Move Up")).clicked() {
-                        action = Some(("up", i));
-                    }
-                    if ui.add_enabled(i + 1 < n, egui::Button::new("Move Down")).clicked() {
-                        action = Some(("down", i));
-                    }
-                    if ui.button("Remove").clicked() {
-                        action = Some(("remove", i));
-                    }
-                });
-            }
-        });
-        match action {
-            Some(("play", i)) => self.cmd(&["playlist-play-index", &i.to_string()]),
-            Some(("up", i)) => self.cmd(&["playlist-move", &i.to_string(), &(i - 1).to_string()]),
-            Some(("down", i)) => self.cmd(&["playlist-move", &i.to_string(), &(i + 2).to_string()]),
-            Some(("remove", i)) => self.cmd(&["playlist-remove", &i.to_string()]),
-            _ => {}
-        }
-    }
-
     fn save_playlist(&mut self) {
         let Some(f) = rfd::FileDialog::new().set_file_name("playlist.m3u").add_filter("M3U playlist", &["m3u", "m3u8"]).save_file() else { return };
         let n = self.mpv.get_i64("playlist-count").unwrap_or(0);
@@ -2096,7 +2030,8 @@ impl eframe::App for Player {
             }
         }
         if self.set.show_playlist && !self.fullscreen {
-            egui::Panel::right("playlist").resizable(true).default_size(260.0).show(ui, |ui| self.playlist_panel(ui));
+            let panel = if self.set.playlist_left { egui::Panel::left("playlist") } else { egui::Panel::right("playlist") };
+            panel.resizable(true).default_size(260.0).show(ui, |ui| self.playlist_panel(ui));
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.video_area(ui));
         self.draw_goto(&ctx);
