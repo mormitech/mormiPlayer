@@ -364,4 +364,17 @@ mod net {
         let r = super::latest().unwrap();
         println!("latest release: {:?}", r.map(|r| r.version));
     }
+
+    /// The download half of Help → Check for Updates against the published release: finds
+    /// this system's package, downloads it and checks it against SHA256SUMS.txt.
+    /// `cargo test -- --ignored download_latest --nocapture`
+    #[test]
+    #[ignore]
+    fn download_latest() {
+        let r = super::latest().unwrap().expect("no release published");
+        let asset = r.asset.clone().expect("no package for this system in the release");
+        let sums = r.sums_url.clone().expect("no SHA256SUMS.txt in the release");
+        let path = super::download_verified(&asset, &sums).unwrap();
+        println!("{} {}: {} verified", r.version, asset.0, path.display());
+    }
 }
