@@ -190,6 +190,8 @@ mod tests {
         parse(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>(), Path::new("/base")).unwrap()
     }
 
+    // on Windows a leading / is a switch, so these Unix paths only parse elsewhere
+    #[cfg(not(windows))]
     #[test]
     fn files_and_switches() {
         let a = p(&["--add", "a.mkv", "/abs/b.mp4", "https://x.y/v", "--startpos", "1:02", "--Volume", "150"]);
@@ -210,8 +212,11 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn slash_switches() {
-        let a = parse(&["/fullscreen".into(), "/close".into(), "C:\\v.mkv".into()], Path::new("C:\\")).unwrap();
-        assert!(a.fullscreen && a.close);
-        assert_eq!(a.files.len(), 1);
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let a = parse(&v(&["/fullscreen", "/Close", "/start", "1500", "--add", "C:\\v.mkv", "rel.mkv"]), Path::new("C:\\w")).unwrap();
+        assert!(a.fullscreen && a.close && a.add);
+        assert_eq!(a.start, Some(1.5));
+        assert_eq!(a.files, vec![PathBuf::from("C:\\v.mkv"), PathBuf::from("C:\\w\\rel.mkv")]);
+        assert!(parse(&v(&["/?"]), Path::new("C:\\")).unwrap().help);
     }
 }

@@ -13,10 +13,13 @@ everything everywhere.
 * MPC-HC shortcuts: Space, `.`, Left/Right, Ctrl+Left/Right frame step, Up/Down volume, Alt+Enter
   full screen, A/S tracks, F1/F2 subtitle delay… (⌘ for Ctrl and ⌥ for Alt on macOS)
 * Nothing to install: libmpv and FFmpeg ship inside the app
+* Opens from Finder, Explorer and file managers (double-click, Open With), with one player for
+  every file opened; MPC-HC's command-line switches (`--add`, `--close`, `--fullscreen`,
+  `--start`, `/sub`… see Help → Command Line Switches)
 * Help → Check for Updates downloads, verifies and installs new releases; an optional weekly
   reminder asks before it checks
 
-Status: early (0.4). See [docs/mpc-hc-parity.md](docs/mpc-hc-parity.md) for what is done and
+Status: early (0.5). See [docs/mpc-hc-parity.md](docs/mpc-hc-parity.md) for what is done and
 what is still open, [docs/roadmap.md](docs/roadmap.md) for the order the rest will be done in,
 and [docs/architecture.md](docs/architecture.md) for how it is built.
 
@@ -25,9 +28,17 @@ and [docs/architecture.md](docs/architecture.md) for how it is built.
 Releases: <https://github.com/mormitech/mormiPlayer/releases>
 
 * macOS (Apple silicon): `mormiPlayer-macos-arm64.zip`, unzip and move `mormiPlayer.app` to
-  Applications. It is not notarized yet: the first time, right-click → Open.
-* Windows: `mormiPlayer-windows-x64.zip`, unzip and run `mormiPlayer\mormiplayer.exe`.
-* Linux: `mormiPlayer-linux-x64.tar.gz`, unpack and run `mormiPlayer/mormiplayer`.
+  Applications. It is not notarized yet, so macOS blocks the first open: right-click → Open,
+  or run `xattr -dr com.apple.quarantine /Applications/mormiPlayer.app`. Then pick mormiPlayer
+  in Finder's Open With (Get Info → Change All… makes it the default).
+* Windows: `mormiPlayer-windows-x64-setup.exe` installs it for your user (no admin needed),
+  with a Start menu entry, "Open with" and Settings → Default apps for every media type, and
+  "Add to mormiPlayer playlist" on the right-click menu. Or take the portable
+  `mormiPlayer-windows-x64.zip`, unzip and run `mormiPlayer\mormiplayer.exe`. The program is
+  not signed, so SmartScreen may ask once: More info → Run anyway.
+* Linux: `mormiPlayer-linux-x64.tar.gz`, unpack, run `mormiPlayer/mormiplayer`, and
+  `mormiPlayer/install.sh` to add it to the menu and "Open With" (`--default` makes it the
+  default player, `--uninstall` takes it away). Needs glibc 2.39 or newer (Ubuntu 24.04+).
 
 ## Build
 

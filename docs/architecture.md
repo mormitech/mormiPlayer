@@ -24,7 +24,10 @@ feature, and `docs/mpc-hc-parity.md` tracks what is done.
 ## Pieces
 
 ```
-src/main.rs     command line, window options, starts eframe (OpenGL / glow backend)
+src/main.rs     window options, hands off to a running player or starts eframe (glow)
+src/cmdline.rs  the command line: files and MPC-HC's switches (/add, /close, /start…)
+src/instance.rs one player for every file: a loopback port + token for later starts, and
+                macOS Finder's open-documents Apple Event; one queue the UI drains
 src/ui.rs       the MPC-HC window: menu bar, video area, seek bar, toolbar, status bar,
                 shortcuts, drag and drop, OSD, dialogs, smoke test
 src/video.rs    the video area: mpv renders into an offscreen FBO, blitted into the window
@@ -99,16 +102,28 @@ hop by hop), downloads this platform's package, verifies it against the release'
 the whole `mormiPlayer` folder on Windows and Linux, because libmpv comes with it). Help → Remind
 Me to Check Weekly (off at first) only *asks* once a week; the app never goes online by itself.
 
+## File types and system integration
+
+`packaging/formats.tsv` is the one list of file types the packages register for; a test checks
+the player opens each. `make-app.sh` turns it into the Info.plist document types, `bundle.sh`
+into the .desktop `MimeType=` (with `install.sh` adding the entry for the user), and
+`packaging/windows/make-installer.ps1` into the Inno Setup registry entries (Open with,
+Default apps, "Add to mormiPlayer playlist"). No package makes itself the default player.
+The icon is `packaging/icon/mormiplayer-icon.svg`; `make-icons.sh` renders the .icns, .ico and
+PNGs, which are kept in git; `build.rs` puts the .ico into the .exe.
+
 ## CI
 
 `.github/workflows/build.yml` builds, tests and packages on macos-15 (arm64), windows-latest and
-ubuntu-24.04, runs the playback smoke test where a GL context exists (macOS, Linux under Xvfb +
-Mesa; informational, since CI has no real GPU), and on a `v*` tag publishes the packages and
-`SHA256SUMS.txt` as a GitHub release.
+ubuntu-24.04 (on Windows also the installer), runs the playback smoke test where a GL context
+exists (macOS; Linux under Xvfb + Mesa; Windows with Mesa's llvmpipe opengl32.dll put into a
+copy of the package; informational, since CI has no real GPU), the codec matrix on Linux, and
+on a `v*` tag publishes the packages and `SHA256SUMS.txt` as a GitHub release.
 
 ## Testing
 
-* `cargo test`: version compare, update hosts, reminder timing, time format.
+* `cargo test`: version compare, update hosts, reminder timing, time format, command-line
+  switches, the single-instance request, file URLs, registered formats, the icon.
 * `scripts/smoke-test.sh BINARY`: makes a test clip with ffmpeg (H.264, two audio tracks, an
   embedded and an external subtitle), plays it with `--smoke-test 3 --screenshot`, and prints a
   JSON report (loaded libmpv, codec, hwdec, frames drawn, tracks, centre pixel).
