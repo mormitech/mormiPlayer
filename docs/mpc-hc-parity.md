@@ -148,7 +148,7 @@ mpv but were not exercised by hand.
 | Options dialog and persistent settings | settings.json for what exists | ⬜ | #41 |
 | Keys, Mouse, Web interface, Advanced | — | ⬜ | #70, #71, #72, #73 |
 | Home Page, About | ✅ | ✅ | |
-| Check for Updates (download, SHA-256, install) | as mormiAmp/mormiCommander | 🟡 (no release yet to test end to end) | #74 |
+| Check for Updates (download, SHA-256, install) | as mormiAmp/mormiCommander | 🟡 (download + check verified against v0.5.0; install step not tried yet) | #74 |
 | Remind Me to Check Weekly | as mormiView/mormiCommander | ✅ | |
 | Command Line Switches | `--help` | 🟡 | #75 |
 | Translations | — | ⬜ | #76 |
