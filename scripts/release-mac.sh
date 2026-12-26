@@ -26,7 +26,7 @@ ZIP="$OUT/mormiPlayer-macos-arm64.zip"
 # the packaged app must play the test clip with its own libmpv
 scripts/smoke-test.sh target/release/mormiPlayer.app/Contents/MacOS/mormiplayer >/dev/null
 grep -q '"ok": true' target/smoke.json || { cat target/smoke.json; exit 1; }
-grep -q 'mormiPlayer.app/Contents/Frameworks' target/smoke.json || { echo "the app did not use its bundled libmpv"; exit 1; }
+grep -Eq 'mormiPlayer.app/Contents/(MacOS/../)?Frameworks/libmpv' target/smoke.json || { echo "the app did not use its bundled libmpv"; exit 1; }
 
 gh release download "$TAG" --repo "$REPO" -p SHA256SUMS.txt -D "$OUT"
 grep -v 'mormiPlayer-macos-arm64.zip' "$OUT/SHA256SUMS.txt" > "$OUT/sums" || true
