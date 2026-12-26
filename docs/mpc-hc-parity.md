@@ -35,7 +35,7 @@ mpv but were not exercised by hand.
 | Window title "file - player" | ✅ | ✅ | |
 | Click = play/pause, double-click = full screen | a click waits for the double-click time, so a double click does not also pause; set in Options → Mouse | ✅ | |
 | Wheel = volume, Ctrl+wheel = large jump | one step per notch; on macOS fingers up is louder, whatever natural scrolling is set to | ✅ | |
-| Auto-hide pointer | after 2 s while playing, in full screen and (View → Hide Pointer While Playing) in a window | ✅ | #16 |
+| Auto-hide pointer | while playing: after 5 s in full screen (the floating bottom bar hides with it), after 2 s in a window with View → Hide Pointer While Playing | ✅ | #16 |
 | Remember window size and position | eframe `persist_window` | ✅ | #14 |
 | Modern/light theme | egui dark visuals | 🟡 | #13 |
 | Boss key (B) | pauses and minimizes | ✅ | #48 |

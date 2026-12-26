@@ -181,6 +181,8 @@ pub struct Player {
     caption: bool,
     goto: Option<GoTo>,
     pointer_moved: Instant,
+    /// the full-screen bottom bar's height, measured as it is drawn
+    bar_height: f32,
     fullscreen: bool,
     osd: Option<(String, Instant)>,
     error: Option<String>,
@@ -327,6 +329,7 @@ impl Player {
             caption: true,
             goto: None,
             pointer_moved: Instant::now(),
+            bar_height: 70.0,
             fullscreen: false,
             osd: None,
             error: None,
@@ -914,6 +917,25 @@ impl Player {
                 }
                 self.last_sub_text = t;
             }
+        }
+    }
+
+    /// The seek bar, the controls and the status bar, on their gradient; `full` is the bar's
+    /// whole rectangle, margins included.
+    fn bottom_bar(&mut self, ui: &mut egui::Ui, full: egui::Rect) {
+        look::gradient(ui.painter(), full, look::BAR_TOP, look::BAR_BOTTOM);
+        ui.painter().hline(full.x_range(), full.top(), egui::Stroke::new(1.0, Color32::from_rgb(0x3c, 0x3f, 0x46)));
+        if self.set.show_seek {
+            self.seek_bar(ui);
+        }
+        if self.set.show_controls {
+            self.controls(ui);
+        }
+        if self.set.show_status {
+            let y = ui.cursor().top();
+            ui.painter().hline(full.x_range(), y, egui::Stroke::new(1.0, Color32::from_rgb(0x0c, 0x0c, 0x0e)));
+            ui.add_space(2.0);
+            self.status_bar(ui);
         }
     }
 
@@ -1917,14 +1939,20 @@ impl Player {
                 }
             }
         }
-        // hide the pointer after 2 s without moving: always in full screen, in a window if chosen
+        // hide the pointer while a file plays: in full screen after 5 s without moving (the
+        // bottom bar goes with it), in a window after 2 s over the picture if chosen
         if ctx.input(|i| i.pointer.delta() != Vec2::ZERO) {
             self.pointer_moved = Instant::now();
         }
-        if (self.fullscreen || self.set.hide_pointer) && !self.st.idle && !self.st.paused {
-            if self.pointer_moved.elapsed() > Duration::from_secs(2) && resp.hovered() {
-                ctx.set_cursor_icon(egui::CursorIcon::None);
+        if !self.st.idle && !self.st.paused {
+            let hide = if self.fullscreen {
+                self.pointer_moved.elapsed() > FULLSCREEN_IDLE
             } else {
+                self.set.hide_pointer && resp.hovered() && self.pointer_moved.elapsed() > Duration::from_secs(2)
+            };
+            if hide {
+                ctx.set_cursor_icon(egui::CursorIcon::None);
+            } else if self.fullscreen || self.set.hide_pointer {
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
         }
@@ -2030,29 +2058,42 @@ impl eframe::App for Player {
         });
         // on macOS the menus are in the system menu bar
         let show_menu = !cfg!(target_os = "macos") && ((!self.fullscreen && self.caption) || (self.fullscreen && near_top));
-        let show_bottom = !self.fullscreen || near_bottom;
+        // in full screen the bottom bar floats over the picture (it never pushes the video up) and
+        // goes away, with the pointer, after 5 s without the mouse moving while a file plays
+        let resting = !self.st.idle && !self.st.paused && self.pointer_moved.elapsed() > FULLSCREEN_IDLE;
+        let show_bottom = !self.fullscreen || (near_bottom && !resting);
+        let any_bar = self.set.show_seek || self.set.show_controls || self.set.show_status;
 
         if show_menu {
             egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         }
-        if show_bottom && (self.set.show_seek || self.set.show_controls || self.set.show_status) {
+        if show_bottom && any_bar && !self.fullscreen {
             egui::Panel::bottom("bottom").frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 3))).show(ui, |ui| {
                 let full = ui.max_rect().expand2(Vec2::new(4.0, 3.0));
-                look::gradient(ui.painter(), full, look::BAR_TOP, look::BAR_BOTTOM);
-                ui.painter().hline(full.x_range(), full.top(), egui::Stroke::new(1.0, Color32::from_rgb(0x3c, 0x3f, 0x46)));
-                if self.set.show_seek {
-                    self.seek_bar(ui);
-                }
-                if self.set.show_controls {
-                    self.controls(ui);
-                }
-                if self.set.show_status {
-                    let y = ui.cursor().top();
-                    ui.painter().hline(full.x_range(), y, egui::Stroke::new(1.0, Color32::from_rgb(0x0c, 0x0c, 0x0e)));
-                    ui.add_space(2.0);
-                    self.status_bar(ui);
-                }
+                self.bottom_bar(ui, full);
             });
+        }
+        if show_bottom && any_bar && self.fullscreen {
+            // the height is the one measured last frame; a change is drawn again at once
+            let screen = ctx.content_rect();
+            let h = self.bar_height;
+            let pos = egui::pos2(screen.left(), screen.bottom() - h);
+            let r = egui::Area::new(egui::Id::unique("mormiplayer-bottom-overlay"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(pos)
+                .constrain(false)
+                .show(&ctx, |ui| {
+                    let full = egui::Rect::from_min_size(pos, Vec2::new(screen.width(), h));
+                    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 3)).show(ui, |ui| {
+                        ui.set_width(screen.width() - 8.0);
+                        self.bottom_bar(ui, full);
+                    });
+                });
+            let measured = r.response.rect.height();
+            if (measured - self.bar_height).abs() > 0.5 {
+                self.bar_height = measured;
+                ctx.request_repaint();
+            }
         }
         if self.set.show_playlist && !self.fullscreen {
             egui::Panel::right("playlist").resizable(true).default_size(260.0).show(ui, |ui| self.playlist_panel(ui));
@@ -2079,6 +2120,9 @@ impl eframe::App for Player {
         }
     }
 }
+
+/// How long the pointer rests in full screen before it and the bottom bar hide.
+const FULLSCREEN_IDLE: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy)]
 enum Icon {
