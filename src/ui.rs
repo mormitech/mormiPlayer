@@ -214,6 +214,9 @@ pub struct Player {
     options: Option<options::OptionsDlg>,
     /// a click on the video waiting to see whether a second one makes it a double click
     pending_click: Option<Instant>,
+    /// when the playback position was last written (see housekeeping)
+    position_saved: Instant,
+    was_paused: bool,
     /// the player window is on top now, so its dialogs must be too
     top_now: bool,
     /// every command's keys (Options → Keys)
@@ -341,6 +344,8 @@ impl Player {
             last_forward: None,
             options: None,
             pending_click: None,
+            position_saved: Instant::now(),
+            was_paused: false,
             top_now: false,
             keys: Default::default(),
             #[cfg(target_os = "macos")]
@@ -846,6 +851,16 @@ impl Player {
         } else if !playing_video && self.awake.is_some() {
             self.awake = None;
         }
+        // the position is saved on pause and every 30 s too, not only on close and quit, so a
+        // crash or a forced stop does not lose it
+        if !self.st.idle && self.set.remember_position {
+            let paused_now = self.st.paused && !self.was_paused;
+            if paused_now || (!self.st.paused && self.position_saved.elapsed() > Duration::from_secs(30)) {
+                self.save_position();
+                self.position_saved = Instant::now();
+            }
+        }
+        self.was_paused = self.st.paused;
         if self.set.sub_to_clipboard && !self.st.idle {
             let t = self.mpv.get_str("sub-text").unwrap_or_default();
             if t != self.last_sub_text {
@@ -885,7 +900,7 @@ impl Player {
 
     /// Saves where the current file is, or forgets it once it was played to the end.
     fn save_position(&mut self) {
-        if self.smoke.is_some() || self.st.idle {
+        if self.smoke.is_some() || self.st.idle || !self.set.remember_position {
             return;
         }
         if self.mpv.get_flag("eof-reached") == Some(true) {
