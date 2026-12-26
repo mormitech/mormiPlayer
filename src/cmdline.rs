@@ -186,6 +186,7 @@ pub fn parse(args: &[String], cwd: &Path) -> Result<Args, String> {
 mod tests {
     use super::*;
 
+    #[cfg(not(windows))]
     fn p(v: &[&str]) -> Args {
         parse(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>(), Path::new("/base")).unwrap()
     }

@@ -176,6 +176,7 @@ fn handle(line: &str, token: &str) -> Result<(), String> {
 }
 
 /// Files the system asks the running app to open (macOS Finder).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn push_files(files: Vec<PathBuf>) {
     if files.is_empty() {
         return;
@@ -184,6 +185,7 @@ pub fn push_files(files: Vec<PathBuf>) {
 }
 
 /// `file:///a%20b` → `/a b`
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn file_url_path(url: &str) -> Option<PathBuf> {
     let rest = url.strip_prefix("file://")?;
     let rest = rest.strip_prefix("localhost").unwrap_or(rest);
