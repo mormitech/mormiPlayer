@@ -5,6 +5,7 @@
 mod cmdline;
 mod folder;
 mod instance;
+mod look;
 mod mpv;
 mod remind;
 mod settings;

@@ -14,7 +14,7 @@ use eframe::{
 };
 
 use crate::{
-    cmdline, instance,
+    cmdline, instance, look,
     folder,
     mpv::{self, Mpv, Track},
     remind,
@@ -128,6 +128,11 @@ struct State {
     width: i64,
     height: i64,
     tracks: Vec<Track>,
+    /// network streams: waiting for the cache to fill, and how full it is (0-100)
+    buffering: Option<i64>,
+    /// network streams: seconds cached ahead of the playback position
+    cached_ahead: f64,
+    network: bool,
 }
 
 pub struct Player {
@@ -229,6 +234,21 @@ impl Player {
             ("audio-file-paths", "fandub:audio:Audio"),
             ("volume-max", "200"),
             ("screenshot-directory", "~~desktop/"),
+            // network streams: a large read-ahead buffer, filled before playback starts and
+            // refilled (paused) when the network stalls, so audio and video never drift: audio
+            // is the clock (video-sync=audio) and playback only resumes with 3 s in hand
+            ("cache", "auto"),
+            ("cache-secs", "120"),
+            ("demuxer-readahead-secs", "30"),
+            ("demuxer-max-bytes", "500MiB"),
+            ("demuxer-max-back-bytes", "150MiB"),
+            ("cache-pause", "yes"),
+            ("cache-pause-initial", "yes"),
+            ("cache-pause-wait", "3"),
+            ("video-sync", "audio"),
+            ("network-timeout", "30"),
+            // HTTP(S): reconnect a dropped connection instead of ending the stream
+            ("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5"),
         ];
         let mpv = Arc::new(Mpv::new(&opts, wake).map_err(|e| format!("Could not start libmpv: {e}"))?);
         for (i, p) in ["track-list", "pause", "duration", "media-title", "idle-active", "dwidth", "dheight", "playlist", "chapter-list"].iter().enumerate() {
@@ -280,6 +300,7 @@ impl Player {
         if p.set.normalize {
             p.cmd(&["af", "add", NORMALIZE]);
         }
+        look::apply(&cc.egui_ctx);
         instance::set_context(&cc.egui_ctx);
         // the player's own command line goes through the same queue as forwarded ones
         instance::push(instance::Request { args, forwarded: false });
@@ -1296,6 +1317,14 @@ impl Player {
         if tracks_changed {
             self.st.tracks = m.tracks();
         }
+        self.st.network = !self.st.idle && m.get_flag("demuxer-via-network").unwrap_or(false);
+        if self.st.network {
+            self.st.buffering = m.get_flag("paused-for-cache").unwrap_or(false).then(|| m.get_i64("cache-buffering-state").unwrap_or(0));
+            self.st.cached_ahead = m.get_f64("demuxer-cache-duration").unwrap_or(0.0);
+        } else {
+            self.st.buffering = None;
+            self.st.cached_ahead = 0.0;
+        }
     }
 
     fn poll_updates(&mut self, ctx: &egui::Context) {
@@ -1392,6 +1421,10 @@ impl Player {
             "render_error": v.stats.error,
             "error": self.smoke_error,
             "tracks": tracks,
+            "network": self.st.network,
+            "cached_ahead": self.st.cached_ahead,
+            "avsync": self.mpv.get_f64("avsync"),
+            "frame_drops": self.mpv.get_i64("frame-drop-count"),
         });
         let text = serde_json::to_string_pretty(&out).unwrap_or_default();
         match &self.report {
@@ -2102,16 +2135,20 @@ impl Player {
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click_and_drag());
         let p = ui.painter();
         let track = rect.shrink2(Vec2::new(2.0, 5.0));
-        p.rect_filled(track, 2.0, ui.visuals().extreme_bg_color);
-        p.rect_stroke(track, 2.0, ui.visuals().widgets.inactive.bg_stroke, egui::StrokeKind::Inside);
+        p.rect_filled(track, 2.0, look::SEEK_TRACK);
         let dur = self.st.duration;
         if dur > 0.0 {
             let shown = self.seeking.unwrap_or(self.st.time);
             let x = track.left() + (shown / dur).clamp(0.0, 1.0) as f32 * track.width();
             let fill = egui::Rect::from_min_max(track.min, egui::pos2(x, track.max.y));
-            p.rect_filled(fill, 2.0, ui.visuals().selection.bg_fill);
-            let thumb = egui::Rect::from_center_size(egui::pos2(x, rect.center().y), Vec2::new(8.0, h));
-            p.rect_filled(thumb, 2.0, ui.visuals().widgets.active.bg_fill);
+            if self.st.network && self.st.cached_ahead > 0.0 {
+                // what is downloaded ahead, as a lighter band after the position
+                let x2 = track.left() + ((self.st.time + self.st.cached_ahead) / dur).clamp(0.0, 1.0) as f32 * track.width();
+                p.rect_filled(egui::Rect::from_min_max(egui::pos2(x, track.top()), egui::pos2(x2, track.bottom())), 2.0, look::SEEK_CACHE);
+            }
+            p.rect_filled(fill, 2.0, look::SEEK_FILL);
+            let thumb = egui::Rect::from_center_size(egui::pos2(x, rect.center().y), Vec2::new(6.0, h - 4.0));
+            p.rect_filled(thumb, 2.0, if resp.hovered() || resp.dragged() { look::ICON_HOVER } else { look::ICON });
             if let Some(pos) = resp.interact_pointer_pos().or(resp.hover_pos()) {
                 let t = ((pos.x - track.left()) / track.width()).clamp(0.0, 1.0) as f64 * dur;
                 if resp.hovered() || resp.dragged() {
@@ -2131,59 +2168,108 @@ impl Player {
         }
     }
 
+    /// MPC-BE's toolbar: Play/Pause, Stop, Previous, Next, Frame Step, Open; the AUD and SUB
+    /// track menus; the volume on the right.
     fn controls(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let idle = self.st.idle;
-            let btn = |ui: &mut egui::Ui, icon: Icon, tip: &str, enabled: bool| {
-                let r = ui.add_enabled(enabled, egui::Button::new("").min_size(Vec2::new(30.0, 24.0))).on_hover_text(tip);
-                let color = if enabled { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
-                draw_icon(ui.painter(), r.rect, icon, color);
-                r.clicked()
-            };
-            if btn(ui, Icon::Play, "Play", true) && (self.st.paused || idle) {
-                self.play_pause();
+        let idle = self.st.idle;
+        let btn = |ui: &mut egui::Ui, icon: Icon, tip: &str, enabled: bool| {
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), if enabled { Sense::click() } else { Sense::hover() });
+            let hot = enabled && resp.hovered();
+            if hot {
+                ui.painter().rect_stroke(r.shrink(2.0), 4.0, egui::Stroke::new(1.5, look::ICON), egui::StrokeKind::Inside);
             }
-            if btn(ui, Icon::Pause, "Pause", !idle) && !self.st.paused {
+            let color = if !enabled { look::ICON_OFF } else if hot { look::ICON_HOVER } else { look::ICON };
+            draw_icon(ui.painter(), r, icon, color);
+            resp.on_hover_text(tip).clicked()
+        };
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.add_space(4.0);
+            let playing = !idle && !self.st.paused;
+            if btn(ui, if playing { Icon::Pause } else { Icon::Play }, if playing { "Pause" } else { "Play" }, true) {
                 self.play_pause();
             }
             if btn(ui, Icon::Stop, "Stop", !idle) {
                 self.stop();
             }
-            ui.separator();
+            ui.add_space(6.0);
             if btn(ui, Icon::Prev, "Previous", !idle) {
-                self.cmd(&["add", "chapter", "-1"]);
-            }
-            if btn(ui, Icon::Rewind, "Rewind 5 s", !idle) {
-                self.seek_rel(-SEEK_STEP, false);
-            }
-            if btn(ui, Icon::Forward, "Forward 5 s", !idle) {
-                self.seek_rel(SEEK_STEP, false);
+                self.skip(false);
             }
             if btn(ui, Icon::Next, "Next", !idle) {
-                self.cmd(&["add", "chapter", "1"]);
+                self.skip(true);
             }
-            ui.separator();
             if btn(ui, Icon::FrameStep, "Frame Step", !idle) {
                 self.cmd(&["frame-step"]);
             }
+            if btn(ui, Icon::Eject, "Open File…", true) {
+                self.open_dialog();
+            }
+            ui.add_space(14.0);
+            for (label, kind, tip) in [("AUD", "audio", "Audio track"), ("SUB", "sub", "Subtitles")] {
+                let n = self.st.tracks.iter().filter(|t| t.kind == kind).count();
+                let text = egui::RichText::new(label).monospace().size(13.0).color(if idle { look::ICON_OFF } else { look::ICON });
+                let r = ui
+                    .add_enabled_ui(!idle, |ui| {
+                        // plain text, as MPC-BE's AUD / SUB, with a frame only while hovered or open
+                        let w = &mut ui.style_mut().visuals.widgets;
+                        w.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                        w.inactive.bg_stroke = egui::Stroke::NONE;
+                        ui.menu_button(text, |ui| self.track_menu(ui, kind))
+                    })
+                    .inner;
+                r.response.on_hover_text(format!("{tip}: {n} track{}", if n == 1 { "" } else { "s" }));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let mut v = self.st.volume;
-                if ui.add(egui::Slider::new(&mut v, 0.0..=100.0).show_value(false)).changed() {
-                    self.set_volume(v);
-                }
-                let (r, resp) = ui.allocate_exact_size(Vec2::new(22.0, 22.0), Sense::click());
-                draw_icon(ui.painter(), r, if self.st.mute { Icon::Muted } else { Icon::Speaker }, ui.visuals().text_color());
-                if resp.on_hover_text("Mute").clicked() {
+                ui.add_space(6.0);
+                self.volume_wedge(ui);
+                let (r, resp) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
+                let color = if resp.hovered() { look::ICON_HOVER } else { look::ICON };
+                draw_icon(ui.painter(), r, if self.st.mute { Icon::Muted } else { Icon::Speaker }, color);
+                if resp.on_hover_text(if self.st.mute { "Unmute" } else { "Mute" }).clicked() {
                     self.toggle_mute();
                 }
             });
         });
     }
 
+    /// The volume as MPC-BE draws it: a wedge that fills from the left; click or drag to set,
+    /// wheel to step.
+    fn volume_wedge(&mut self, ui: &mut egui::Ui) {
+        let (r, resp) = ui.allocate_exact_size(Vec2::new(76.0, 20.0), Sense::click_and_drag());
+        let p = ui.painter();
+        let base = egui::Rect::from_min_max(egui::pos2(r.left() + 2.0, r.top() + 3.0), egui::pos2(r.right() - 2.0, r.bottom() - 3.0));
+        let wedge = |x1: f32| {
+            let f = (x1 - base.left()) / base.width();
+            vec![base.left_bottom(), egui::pos2(x1, base.bottom()), egui::pos2(x1, base.bottom() - base.height() * f)]
+        };
+        p.add(egui::Shape::convex_polygon(wedge(base.right()), look::SEEK_TRACK, egui::Stroke::NONE));
+        let level = if self.st.mute { 0.0 } else { (self.st.volume / 100.0).clamp(0.0, 1.0) as f32 };
+        if level > 0.0 {
+            p.add(egui::Shape::convex_polygon(wedge(base.left() + base.width() * level), look::ICON, egui::Stroke::NONE));
+        }
+        if let Some(pos) = resp.interact_pointer_pos() {
+            if resp.dragged() || resp.clicked() {
+                let v = ((pos.x - base.left()) / base.width()).clamp(0.0, 1.0) as f64 * 100.0;
+                self.set_volume(v.round());
+            }
+        }
+        if resp.hovered() {
+            let d: f32 = ui.input(|i| i.raw.events.iter().filter_map(|e| if let egui::Event::MouseWheel { delta, .. } = e { Some(delta.y) } else { None }).sum());
+            if d != 0.0 {
+                self.set_volume(self.st.volume + d.signum() as f64 * 5.0);
+            }
+        }
+        resp.on_hover_text(format!("Volume: {:.0}%", self.st.volume));
+    }
+
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            let buffering = self.st.buffering.map(|p| format!("Buffering… {p}%"));
             let state = if self.error.is_some() {
                 "Error"
+            } else if let Some(b) = buffering.as_deref() {
+                b
             } else if self.st.idle {
                 if self.st.path.is_some() { "Stopped" } else { "No file" }
             } else if self.st.paused {
@@ -2191,11 +2277,17 @@ impl Player {
             } else {
                 "Playing"
             };
-            ui.label(state);
+            ui.label(egui::RichText::new(state).color(look::TEXT_WEAK));
             if !self.st.idle && (self.st.speed - 1.0).abs() > 1e-6 {
                 ui.label(format!("[{:.2}x]", self.st.speed));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.st.network {
+                    // as MPC-BE's buffer readout for streams
+                    ui.label(egui::RichText::new(format!("Buffer: {:.0} s", self.st.cached_ahead)).color(look::TEXT_WEAK))
+                        .on_hover_text("Seconds downloaded ahead of the playback position");
+                    ui.add_space(8.0);
+                }
                 if !self.st.idle {
                     let t = ui.add(egui::Label::new(self.time_text()).sense(Sense::click())).on_hover_text("Click: time played / time left");
                     if t.clicked() {
@@ -2223,14 +2315,14 @@ impl Player {
         });
         ui.painter().add(egui::PaintCallback { rect, callback: Arc::new(cb) });
         if idle {
-            let msg = self.error.clone().unwrap_or_else(|| "mormiPlayer\n\nOpen a file with File → Open, or drop one here".into());
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                msg,
-                egui::FontId::proportional(16.0),
-                Color32::from_gray(150),
-            );
+            if let Some(e) = self.error.clone() {
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, e, egui::FontId::proportional(15.0), Color32::from_gray(170));
+            } else if let Some(logo) = look::logo(&ctx) {
+                // MPC-BE: the logo in the middle of the black area, nothing else
+                let side = (rect.width().min(rect.height()) * 0.35).clamp(48.0, 180.0);
+                let r = egui::Rect::from_center_size(rect.center(), Vec2::splat(side));
+                ui.painter().image(logo.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::from_white_alpha(235));
+            }
         }
         if let Some(e) = self.video.lock().unwrap().stats.error.clone() {
             ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, e, egui::FontId::proportional(14.0), Color32::LIGHT_RED);
@@ -2389,7 +2481,7 @@ impl eframe::App for Player {
         self.shortcuts(&ctx);
 
         let title = match &self.st.title {
-            t if t.is_empty() => "mormiPlayer".to_string(),
+            t if t.is_empty() => format!("mormiPlayer {}", updater::VERSION),
             t => format!("{t} - mormiPlayer"),
         };
         if title != self.last_title {
@@ -2413,8 +2505,10 @@ impl eframe::App for Player {
             egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         }
         if show_bottom && (self.set.show_seek || self.set.show_controls || self.set.show_status) {
-            egui::Panel::bottom("bottom").show(ui, |ui| {
-                ui.add_space(3.0);
+            egui::Panel::bottom("bottom").frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 3))).show(ui, |ui| {
+                let full = ui.max_rect().expand2(Vec2::new(4.0, 3.0));
+                look::gradient(ui.painter(), full, look::BAR_TOP, look::BAR_BOTTOM);
+                ui.painter().hline(full.x_range(), full.top(), egui::Stroke::new(1.0, Color32::from_rgb(0x3c, 0x3f, 0x46)));
                 if self.set.show_seek {
                     self.seek_bar(ui);
                 }
@@ -2422,10 +2516,11 @@ impl eframe::App for Player {
                     self.controls(ui);
                 }
                 if self.set.show_status {
-                    ui.separator();
+                    let y = ui.cursor().top();
+                    ui.painter().hline(full.x_range(), y, egui::Stroke::new(1.0, Color32::from_rgb(0x0c, 0x0c, 0x0e)));
+                    ui.add_space(2.0);
                     self.status_bar(ui);
                 }
-                ui.add_space(2.0);
             });
         }
         if self.set.show_playlist && !self.fullscreen {
@@ -2460,18 +2555,17 @@ enum Icon {
     Stop,
     Prev,
     Next,
-    Rewind,
-    Forward,
     FrameStep,
     Speaker,
     Muted,
+    Eject,
 }
 
 /// Toolbar icons drawn as shapes, so they look the same on every system and font.
 fn draw_icon(p: &egui::Painter, rect: egui::Rect, icon: Icon, color: Color32) {
     use egui::{pos2, Shape, Stroke};
     let c = rect.center();
-    let s = 5.5; // half size
+    let s = 7.0; // half size
     let tri = |x0: f32, x1: f32| {
         Shape::convex_polygon(vec![pos2(x0, c.y - s), pos2(x1, c.y), pos2(x0, c.y + s)], color, Stroke::NONE)
     };
@@ -2495,14 +2589,9 @@ fn draw_icon(p: &egui::Painter, rect: egui::Rect, icon: Icon, color: Color32) {
             p.rect_filled(bar(c.x - s * 0.6 - 2.5, 2.5), 0.0, color);
             p.add(Shape::convex_polygon(vec![pos2(c.x + s, c.y - s), pos2(c.x + s, c.y + s), pos2(c.x - s * 0.6, c.y)], color, Stroke::NONE));
         }
-        Icon::Forward => {
-            p.add(tri(c.x - s, c.x));
-            p.add(tri(c.x, c.x + s));
-        }
-        Icon::Rewind => {
-            for x in [c.x, c.x + s] {
-                p.add(Shape::convex_polygon(vec![pos2(x, c.y - s), pos2(x, c.y + s), pos2(x - s, c.y)], color, Stroke::NONE));
-            }
+        Icon::Eject => {
+            p.add(Shape::convex_polygon(vec![pos2(c.x - s, c.y + 1.0), pos2(c.x, c.y - s), pos2(c.x + s, c.y + 1.0)], color, Stroke::NONE));
+            p.rect_filled(egui::Rect::from_min_max(pos2(c.x - s, c.y + 3.0), pos2(c.x + s, c.y + s)), 0.0, color);
         }
         Icon::Speaker | Icon::Muted => {
             let l = c.x - s;
@@ -2580,6 +2669,10 @@ pub fn app_icon() -> Option<egui::IconData> {
 fn read_png(path: &Path) -> Result<(usize, usize, Vec<u8>), String> {
     let f = std::fs::File::open(path).map_err(|e| e.to_string())?;
     decode_png(std::io::BufReader::new(f))
+}
+
+pub fn decode_png_bytes(b: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
+    decode_png(std::io::Cursor::new(b))
 }
 
 fn decode_png(r: impl std::io::BufRead + std::io::Seek) -> Result<(usize, usize, Vec<u8>), String> {

@@ -12,6 +12,12 @@ everything everywhere.
   renders ASS/SSA styles
 * MPC-HC shortcuts: Space, `.`, Left/Right, Ctrl+Left/Right frame step, Up/Down volume, Alt+Enter
   full screen, A/S tracks, F1/F2 subtitle delay… (⌘ for Ctrl and ⌥ for Alt on macOS)
+* MPC-BE's dark look: the logo on black when idle, a dark toolbar with Play, Stop, Previous,
+  Next, Frame Step and Open, AUD and SUB menus for the audio and subtitle tracks, and a volume
+  wedge
+* Network streams (HTTP, HLS, YouTube through yt-dlp) play from a large read-ahead buffer that
+  fills before playback starts and refills when the network stalls, so audio and video stay in
+  sync; the status bar shows the buffer and the seek bar what is downloaded
 * Nothing to install: libmpv and FFmpeg ship inside the app
 * Opens from Finder, Explorer and file managers (double-click, Open With), with one player for
   every file opened; MPC-HC's command-line switches (`--add`, `--close`, `--fullscreen`,
@@ -19,7 +25,7 @@ everything everywhere.
 * Help → Check for Updates downloads, verifies and installs new releases; an optional weekly
   reminder asks before it checks
 
-Status: early (0.5). See [docs/mpc-hc-parity.md](docs/mpc-hc-parity.md) for what is done and
+Status: early (0.6). See [docs/mpc-hc-parity.md](docs/mpc-hc-parity.md) for what is done and
 what is still open, [docs/roadmap.md](docs/roadmap.md) for the order the rest will be done in,
 and [docs/architecture.md](docs/architecture.md) for how it is built.
 

@@ -1,6 +1,6 @@
 [package]
 name = "mormiplayer"
-version = "0.5.3"
+version = "0.6.0"
 edition = "2021"
 description = "mormiPlayer: an MPC-HC style video player built on libmpv"
 license = "GPL-3.0-or-later"
