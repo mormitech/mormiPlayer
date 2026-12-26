@@ -156,6 +156,7 @@ pub struct Player {
     /// a file to open once the video output is ready (libmpv's vo needs the render context)
     pending_open: Option<PathBuf>,
     screenshot: Option<PathBuf>,
+    report: Option<PathBuf>,
     screenshot_asked: bool,
     shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
     last_title: String,
@@ -257,6 +258,7 @@ impl Player {
             smoke_error: None,
             pending_open: None,
             screenshot: args.screenshot,
+            report: args.report,
             screenshot_asked: false,
             shot: Arc::default(),
             last_title: String::new(),
@@ -1285,7 +1287,15 @@ impl Player {
             "error": self.smoke_error,
             "tracks": tracks,
         });
-        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+        let text = serde_json::to_string_pretty(&out).unwrap_or_default();
+        match &self.report {
+            Some(path) => {
+                if let Err(e) = std::fs::write(path, format!("{text}\n")) {
+                    eprintln!("report: {e}");
+                }
+            }
+            None => println!("{text}"),
+        }
         std::process::exit(if ok { 0 } else { 1 });
     }
 

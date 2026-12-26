@@ -71,6 +71,29 @@ jobs:
         if: runner.os == 'Linux'
         continue-on-error: true
         run: xvfb-run -a -s "-screen 0 1280x800x24" scripts/smoke-test.sh target/release/mormiPlayer/mormiplayer
+      # Windows: the packaged player, drawn with Mesa's software OpenGL (llvmpipe) put in a copy
+      # of the package, since the runner has no GPU driver
+      - name: Smoke test (Windows, Mesa llvmpipe)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: bash
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          choco install ffmpeg -y --no-progress > /dev/null
+          export PATH="$PATH:/c/ProgramData/chocolatey/bin"
+          cp -r dist/mormiPlayer target/smoke-win
+          pwsh scripts/fetch-mesa.ps1 -Dest target/smoke-win
+          scripts/smoke-test.sh target/smoke-win/mormiplayer.exe
+      - name: Smoke screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-${{ matrix.name }}
+          if-no-files-found: ignore
+          path: |
+            target/smoke.png
+            target/smoke.json
 
       - uses: actions/upload-artifact@v4
         with:
