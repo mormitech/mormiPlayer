@@ -120,6 +120,8 @@ settings! {
     // Options → Playback
     /// start playing when a file opens (otherwise it opens paused)
     auto_play: bool = true,
+    /// opening one file puts the other media files of its folder in the playlist around it
+    auto_load_folder: bool = false,
     /// "off", "count" (play loop_count times) or "forever"
     loop_mode: String = "off",
     loop_count: u32 = 2u32,

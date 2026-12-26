@@ -214,6 +214,8 @@ pub struct Player {
     options: Option<options::OptionsDlg>,
     /// a click on the video waiting to see whether a second one makes it a double click
     pending_click: Option<Instant>,
+    /// the next open() is one of several files given together: no folder around it
+    no_folder_once: bool,
     /// when the playback position was last written (see housekeeping)
     position_saved: Instant,
     was_paused: bool,
@@ -246,7 +248,16 @@ impl Player {
             let _ = wtx.try_send(());
         });
         let smoke = args.smoke_test.is_some();
-        let settings = if smoke { Settings::default() } else { Settings::load() };
+        // a smoke run keeps the user's settings out, unless a test hands it its own
+        let settings = if smoke {
+            std::env::var_os("MORMIPLAYER_SMOKE_SETTINGS")
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .map(|v| Settings::from_json(&v))
+                .unwrap_or_default()
+        } else {
+            Settings::load()
+        };
         // playback positions are kept by mpv's watch-later files (MPC-HC: remember file position)
         let watch_dir = paths::config_dir().map(|d| d.join("positions").to_string_lossy().into_owned()).unwrap_or_default();
         let volume = format!("{}", settings.volume);
@@ -344,6 +355,7 @@ impl Player {
             last_forward: None,
             options: None,
             pending_click: None,
+            no_folder_once: false,
             position_saved: Instant::now(),
             was_paused: false,
             top_now: false,
@@ -397,10 +409,38 @@ impl Player {
         self.save_position();
         let p = path.to_string_lossy().into_owned();
         self.cmd(&["loadfile", &p, "replace"]);
+        if self.set.auto_load_folder && !self.no_folder_once {
+            self.load_folder_around(path);
+        }
+        self.no_folder_once = false;
         self.mpv.set_flag("pause", !self.set.auto_play);
         self.st.path = Some(path.to_path_buf());
         if self.smoke.is_none() {
             self.set.add_recent(&p);
+        }
+    }
+
+    /// Options → Playback → Add the other files in the folder (MPC-HC): the folder's media files,
+    /// in natural order, go into the playlist before and after the file that opened.
+    fn load_folder_around(&mut self, path: &Path) {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+        if !path.is_file() || matches!(ext.as_str(), "m3u" | "m3u8" | "pls") {
+            return;
+        }
+        let Some(dir) = path.parent() else { return };
+        let files: Vec<PathBuf> = folder::media_in(dir).into_iter().filter(|f| {
+            let e = f.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+            !matches!(e.as_str(), "m3u" | "m3u8" | "pls")
+        }).collect();
+        let Some(at) = files.iter().position(|f| f == path) else { return };
+        for (i, f) in files[..at].iter().enumerate() {
+            let s = f.to_string_lossy().into_owned();
+            let i = i.to_string();
+            self.cmd(&["loadfile", &s, "insert-at", &i]);
+        }
+        for f in &files[at + 1..] {
+            let s = f.to_string_lossy().into_owned();
+            self.cmd(&["loadfile", &s, "append"]);
         }
     }
 
@@ -646,6 +686,9 @@ impl Player {
                 self.st.path = (!target.contains("://")).then(|| f.clone());
                 if self.smoke.is_none() {
                     self.set.add_recent(&target);
+                }
+                if media.len() == 1 && self.set.auto_load_folder {
+                    self.load_folder_around(f);
                 }
             } else {
                 self.cmd(&["loadfile", &target, "append"]);
@@ -1514,6 +1557,8 @@ impl Player {
             "cached_ahead": self.st.cached_ahead,
             "avsync": self.mpv.get_f64("avsync"),
             "frame_drops": self.mpv.get_i64("frame-drop-count"),
+            "playlist_count": self.mpv.get_i64("playlist-count"),
+            "playlist_pos": self.mpv.get_i64("playlist-pos"),
         });
         let text = serde_json::to_string_pretty(&out).unwrap_or_default();
         match &self.report {
@@ -1536,6 +1581,7 @@ impl Player {
             SUB_EXTS.contains(&p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase().as_str())
         });
         if let Some(m) = media.first() {
+            self.no_folder_once = media.len() > 1;
             self.open(m);
             for extra in &media[1..] {
                 let p = extra.to_string_lossy().into_owned();

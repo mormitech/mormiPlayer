@@ -295,6 +295,7 @@ impl Player {
             Page::Playback => {
                 ui.heading("Playback");
                 ui.checkbox(&mut d.auto_play, "Start playing when a file opens");
+                ui.checkbox(&mut d.auto_load_folder, "Add the other files in the folder to the playlist");
                 grid("playback").show(ui, |ui| {
                     ui.label("Play each file");
                     ui.horizontal(|ui| {

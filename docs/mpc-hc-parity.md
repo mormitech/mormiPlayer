@@ -53,9 +53,10 @@ mpv but were not exercised by hand.
 | Drag and drop | | video opens, extra files queue, subtitle files are added | ✅ | |
 | Open with / double-click in Finder, Explorer, file managers | | macOS open-documents Apple Event; Windows installer registers Open with; Linux `install.sh` | ✅ | #34 |
 | Open Directory | | the folder's media files, natural order, as the playlist | ✅ | #24 |
+| Add the other files in the folder to the playlist on open | | Options → Playback (off at first); natural order, the opened file in its place | ✅ | #78 |
 | Open DVD/BD, Open Disc, Open Device | | — | ⬜ | #25, #11 |
 | Recent Files | | last 20, Clear Recent Files; kept in settings.json | 🟡 (no history dialog) | #20 |
-| Remember position per file (resume) | | mpv watch-later files in the config folder; forgotten once played to the end | ✅ | #21 |
+| Remember position per file (resume) | | mpv watch-later files in the config folder, written on close, quit, pause and every 30 s; forgotten once played to the end | ✅ | #21 |
 | Close | Ctrl+C | ✅ | ✅ | |
 | Reopen; Move to Recycle Bin | Ctrl+E; Del (⌘⌫ on macOS) | Move to Trash asks first, then plays the next file | ✅ | #26 |
 | Save a Copy… / Save Thumbnails… | | — | ⬜ | #27, #29 |
