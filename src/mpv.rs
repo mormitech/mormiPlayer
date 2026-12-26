@@ -119,7 +119,10 @@ pub fn candidates() -> Vec<PathBuf> {
     if let Some(p) = std::env::var_os("MORMIPLAYER_LIBMPV") {
         out.push(PathBuf::from(p));
     }
-    if let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
+    // through a symlink (Homebrew's /opt/homebrew/bin/mormiplayer) the bundled copy is next to
+    // the real file, not the link
+    let exe = std::env::current_exe().ok().map(|e| std::fs::canonicalize(&e).unwrap_or(e));
+    if let Some(dir) = exe.and_then(|e| e.parent().map(|p| p.to_path_buf())) {
         for n in lib_names() {
             if cfg!(target_os = "macos") {
                 out.push(dir.join("../Frameworks").join(n));

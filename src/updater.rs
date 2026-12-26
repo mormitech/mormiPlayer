@@ -211,6 +211,8 @@ fn sh_quote(s: &str) -> String {
 /// Where the running app lives and whether we may replace it.
 fn target() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // started through a symlink (Homebrew's bin/), the app is where the link points
+    let exe = fs::canonicalize(&exe).unwrap_or(exe);
     let root = if cfg!(target_os = "macos") {
         // .../mormiPlayer.app/Contents/MacOS/mormiplayer
         let app = exe.ancestors().nth(3).ok_or("Unexpected app location")?.to_path_buf();
