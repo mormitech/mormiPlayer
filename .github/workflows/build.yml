@@ -84,6 +84,8 @@ jobs:
         run: |
           choco install ffmpeg -y --no-progress > /dev/null
           export PATH="$PATH:/c/ProgramData/chocolatey/bin"
+          # the build cache can bring back an old copy: cp would then put the package inside it
+          rm -rf target/smoke-win
           cp -r dist/mormiPlayer target/smoke-win
           pwsh scripts/fetch-mesa.ps1 -Dest target/smoke-win
           scripts/smoke-test.sh target/smoke-win/mormiplayer.exe
@@ -98,7 +100,11 @@ jobs:
         shell: bash
         env:
           GALLIUM_DRIVER: llvmpipe
-        run: scripts/update-test.sh target/smoke-win
+        run: |
+          rm -rf target/update-win
+          cp -r dist/mormiPlayer target/update-win
+          pwsh scripts/fetch-mesa.ps1 -Dest target/update-win
+          scripts/update-test.sh target/update-win
       # the installer: silent install for this user, check what it registered, uninstall
       - name: Installer check (Windows)
         if: runner.os == 'Windows'
