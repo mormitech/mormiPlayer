@@ -90,7 +90,19 @@ fn show_inner(ctx: &egui::Context, w: Win, alert: bool, mut body: impl FnMut(&mu
                 }
             });
         } else {
-            egui::CentralPanel::default().show(ui, |ui| body(ui));
+            let frame = egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin::same(MARGIN as i8));
+            egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+                style(ui);
+                body(ui);
+                // a dialog that cannot be resized takes the height of what it shows
+                if !w.resizable && !ui.ctx().embed_viewports() {
+                    let want = (ui.min_rect().height() + 2.0 * MARGIN).ceil();
+                    let have = ui.input(|i| i.viewport().inner_rect).map(|r| r.height()).unwrap_or(want);
+                    if (want - have).abs() > 1.0 {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(w.size.x, want)));
+                    }
+                }
+            });
         }
         (ui.input(|i| i.viewport().close_requested() || i.key_pressed(Key::Escape)), focused)
     });
@@ -105,6 +117,50 @@ fn show_inner(ctx: &egui::Context, w: Win, alert: bool, mut body: impl FnMut(&mu
         }
     });
     closed
+}
+
+/// The room around a dialog's content.
+const MARGIN: f32 = 18.0;
+
+/// The blue of the main button, as macOS and the other mormi apps show it.
+pub const BLUE: egui::Color32 = egui::Color32::from_rgb(0x0a, 0x7a, 0xff);
+
+/// One look for every dialog: roomier rows, larger controls, rounded corners.
+fn style(ui: &mut egui::Ui) {
+    let s = ui.style_mut();
+    s.spacing.item_spacing = Vec2::new(8.0, 8.0);
+    s.spacing.button_padding = Vec2::new(14.0, 5.0);
+    s.spacing.interact_size.y = 24.0;
+    s.spacing.combo_width = 160.0;
+    for w in [&mut s.visuals.widgets.inactive, &mut s.visuals.widgets.hovered, &mut s.visuals.widgets.active, &mut s.visuals.widgets.open, &mut s.visuals.widgets.noninteractive] {
+        w.corner_radius = egui::CornerRadius::same(6);
+    }
+    for (t, size) in [(egui::TextStyle::Body, 14.0), (egui::TextStyle::Button, 14.0)] {
+        if let Some(f) = s.text_styles.get_mut(&t) {
+            f.size = size;
+        }
+    }
+}
+
+/// The main button of a dialog: blue, white text.
+pub fn primary(text: &str) -> egui::Button<'static> {
+    egui::Button::new(egui::RichText::new(text.to_string()).color(egui::Color32::WHITE)).fill(BLUE).min_size(Vec2::new(90.0, 28.0))
+}
+
+/// Any other button of a dialog's button row.
+pub fn secondary(text: &str) -> egui::Button<'static> {
+    egui::Button::new(text.to_string()).min_size(Vec2::new(90.0, 28.0))
+}
+
+/// A text field of a dialog form: full height, room inside.
+pub fn field(text: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text).margin(Vec2::new(8.0, 6.0)).align(egui::Align2::LEFT_CENTER)
+}
+
+/// The button row at the bottom right: `f` adds the buttons right to left, the main one first.
+pub fn footer<R>(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.add_space(6.0);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), f).inner
 }
 
 fn focus_id() -> egui::Id {

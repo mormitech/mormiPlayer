@@ -173,13 +173,14 @@ impl Player {
         let mut apply = false;
         let win = super::dialogs::Win { key: "options", title: "Options", size: egui::Vec2::new(720.0, 500.0), resizable: true, on_top: self.top_now };
         let closed = super::dialogs::show(ctx, win, |ui| {
-            let page_h = (ui.available_height() - 50.0).max(120.0);
+            let page_h = (ui.available_height() - 62.0).max(120.0);
             ui.horizontal_top(|ui| {
                 // the page list, as MPC-HC's tree
                 ui.vertical(|ui| {
-                    ui.set_width(130.0);
+                    ui.set_width(140.0);
                     for (p, name) in PAGES {
-                        if ui.selectable_label(dlg.page == *p, *name).clicked() {
+                        let b = egui::Button::selectable(dlg.page == *p, *name).min_size(egui::vec2(140.0, 30.0)).right_text("");
+                        if ui.add(b).clicked() {
                             dlg.page = *p;
                             dlg.note = None;
                             dlg.confirm_reset = false;
@@ -197,15 +198,15 @@ impl Player {
                 });
             });
             ui.separator();
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Apply").clicked() {
-                    apply = true;
+            super::dialogs::footer(ui, |ui| {
+                if ui.add(super::dialogs::primary("OK")).clicked() {
+                    result = Some(true);
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.add(super::dialogs::secondary("Cancel")).clicked() {
                     result = Some(false);
                 }
-                if ui.button("  OK  ").clicked() {
-                    result = Some(true);
+                if ui.add(super::dialogs::secondary("Apply")).clicked() {
+                    apply = true;
                 }
             });
         });
@@ -582,9 +583,8 @@ fn keys_page(ui: &mut egui::Ui, dlg: &mut OptionsDlg) {
     ui.heading("Keys");
     ui.label("Keys are separated by commas. Ctrl is ⌘ on macOS. Record takes the next key you press.");
     ui.horizontal(|ui| {
-        ui.label("Search:");
-        ui.add(egui::TextEdit::singleline(&mut dlg.key_filter).desired_width(200.0));
-        if ui.button("Reset All Keys").clicked() {
+        ui.add_sized([240.0, 30.0], super::dialogs::field(&mut dlg.key_filter).hint_text("Search commands and keys"));
+        if ui.add(super::dialogs::secondary("Reset All Keys")).clicked() {
             dlg.draft.keys.clear();
             dlg.recording = None;
         }
@@ -611,15 +611,18 @@ fn keys_page(ui: &mut egui::Ui, dlg: &mut OptionsDlg) {
         }
     }
     let f = dlg.key_filter.to_lowercase();
-    egui::Grid::new("keys").num_columns(3).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
+    egui::Grid::new("keys").num_columns(3).striped(true).spacing([12.0, 2.0]).show(ui, |ui| {
         for cmd in COMMANDS {
             if !f.is_empty() && !cmd.label.to_lowercase().contains(&f) && !own.get(cmd.id).map_or(keys::defaults(cmd), |v| v.clone()).join(", ").to_lowercase().contains(&f) {
                 continue;
             }
-            ui.label(cmd.label);
+            ui.allocate_ui_with_layout(egui::vec2(190.0, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_min_width(190.0);
+                ui.label(cmd.label);
+            });
             let mut text = own.get(cmd.id).map_or_else(|| keys::defaults(cmd), |v| v.clone()).join(", ");
             let custom = own.contains_key(cmd.id);
-            let r = ui.add_sized([220.0, 20.0], egui::TextEdit::singleline(&mut text).text_color_opt(custom.then_some(egui::Color32::from_rgb(0x9f, 0xc4, 0xf0))));
+            let r = ui.add_sized([220.0, 28.0], egui::TextEdit::singleline(&mut text).margin(egui::vec2(8.0, 4.0)).align(egui::Align2::LEFT_CENTER).text_color_opt(custom.then_some(egui::Color32::from_rgb(0x9f, 0xc4, 0xf0))));
             if r.changed() {
                 own.insert(cmd.id.to_string(), text.split(',').map(|k| k.trim().to_string()).filter(|k| !k.is_empty()).collect());
                 changed = true;
@@ -633,10 +636,11 @@ fn keys_page(ui: &mut egui::Ui, dlg: &mut OptionsDlg) {
             }
             ui.horizontal(|ui| {
                 let rec = dlg.recording == Some(cmd.id);
-                if ui.selectable_label(rec, if rec { "Press a key…" } else { "Record" }).clicked() {
+                let b = egui::Button::new(if rec { "Press a key…" } else { "Record" }).selected(rec).min_size(egui::vec2(96.0, 24.0));
+                if ui.add(b).clicked() {
                     dlg.recording = if rec { None } else { Some(cmd.id) };
                 }
-                if ui.add_enabled(custom, egui::Button::new("Default")).clicked() {
+                if ui.add_enabled(custom, egui::Button::new("Default").min_size(egui::vec2(72.0, 24.0))).clicked() {
                     own.remove(cmd.id);
                     changed = true;
                 }

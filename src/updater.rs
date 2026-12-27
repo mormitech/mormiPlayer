@@ -295,17 +295,24 @@ pub fn install(pkg: &Path) -> Result<(), String> {
             let _ = fs::remove_dir_all(&stage);
             return Err("The downloaded archive does not contain the app".into());
         }
+        // The helper waits for this process to be gone (two minutes at most), then copies the new
+        // files over the app folder, trying again while Windows still holds the old ones, and
+        // starts the player. `ping` is the pause: `timeout` fails without a console of its own.
         let cmd = std::env::temp_dir().join(format!("mormiplayer-update-{pid}.cmd"));
         fs::write(
             &cmd,
             format!(
-                "@echo off\r\n:wait\r\ntasklist /FI \"PID eq {pid}\" 2>nul | find \"{pid}\" >nul && (timeout /t 1 /nobreak >nul & goto wait)\r\n\
-                 xcopy /e /y /q /i \"{new}\" \"{cur}\" >nul\r\nrmdir /s /q \"{stg}\"\r\nstart \"\" \"{cur}\\mormiplayer.exe\"\r\n",
+                "@echo off\r\nset n=0\r\n:wait\r\ntasklist /FI \"PID eq {pid}\" 2>nul | find \"{pid}\" >nul || goto copy\r\n\
+                 set /a n+=1\r\nif %n% gtr 120 goto copy\r\nping -n 2 127.0.0.1 >nul\r\ngoto wait\r\n\
+                 :copy\r\nset t=0\r\n:again\r\nxcopy /e /y /q /i /r \"{new}\" \"{cur}\" >nul && goto done\r\n\
+                 set /a t+=1\r\nif %t% gtr 15 goto done\r\nping -n 2 127.0.0.1 >nul\r\ngoto again\r\n\
+                 :done\r\nrmdir /s /q \"{stg}\"\r\nstart \"\" \"{cur}\\mormiplayer.exe\"\r\n(goto) 2>nul & del \"%~f0\"\r\n",
                 new = new.display()
             ),
         )
         .map_err(|e| e.to_string())?;
-        spawn_detached(Command::new("cmd.exe").arg("/c").arg(&cmd))
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        spawn_detached(Command::new(Path::new(&system).join("System32").join("cmd.exe")).arg("/c").arg(&cmd))
     }
 }
 
@@ -321,7 +328,11 @@ pub fn spawn_detached(cmd: &mut Command) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000 | 0x00000008); // no window, detached
+        // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP: a hidden console the helper's tasklist, find
+        // and ping share. DETACHED_PROCESS gave each of them a console window of its own and made
+        // the wait end at once, so the copy ran while the old player still held its files and the
+        // old version started again (fixed the same way in mormiView 0.59.1, mormiCommander 0.23.1).
+        cmd.creation_flags(0x08000000 | 0x00000200);
     }
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
@@ -335,6 +346,43 @@ pub fn open_page(url: &str) {
     } else {
         Command::new("xdg-open").arg(url).spawn()
     };
+}
+
+/// GitHub's generated release notes as plain lines for a message: no headings, no "Full
+/// Changelog" link, and "* Title by @someone in https://…" becomes "• Title".
+pub fn plain_notes(notes: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in notes.lines() {
+        let l = line.trim();
+        if l.starts_with('#') || l.contains("Full Changelog") || l.starts_with("<!--") {
+            continue;
+        }
+        let l = match l.strip_prefix("* ").or_else(|| l.strip_prefix("- ")) {
+            Some(item) => {
+                let item = item.split(" by @").next().unwrap_or(item);
+                let item = item.split(" in https://").next().unwrap_or(item);
+                format!("• {}", item.trim())
+            }
+            None => l.replace("**", ""),
+        };
+        if l.is_empty() && out.last().is_none_or(|p| p.is_empty()) {
+            continue;
+        }
+        out.push(l);
+    }
+    while out.last().is_some_and(|l| l.is_empty()) {
+        out.pop();
+    }
+    out.join("\n")
+}
+
+#[cfg(test)]
+mod notes_tests {
+    #[test]
+    fn plain() {
+        let n = "## What's Changed\n* mormiPlayer 0.14.0: new alerts by @mormitech in https://github.com/x/pull/108\n\n\n**Full Changelog**: https://github.com/x/compare/a...b";
+        assert_eq!(super::plain_notes(n), "• mormiPlayer 0.14.0: new alerts");
+    }
 }
 
 #[cfg(test)]
