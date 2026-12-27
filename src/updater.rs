@@ -220,11 +220,24 @@ fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// Windows' canonical paths start with \\?\ (\\?\C:\..., \\?\UNC\server\...), which xcopy and
+/// other tools refuse ("Invalid drive specification"): back to the usual form.
+fn plain_path(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        p
+    }
+}
+
 /// Where the running app lives and whether we may replace it.
 fn target() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     // started through a symlink (Homebrew's bin/), the app is where the link points
-    let exe = fs::canonicalize(&exe).unwrap_or(exe);
+    let exe = plain_path(fs::canonicalize(&exe).unwrap_or(exe));
     let root = if cfg!(target_os = "macos") {
         // .../mormiPlayer.app/Contents/MacOS/mormiplayer
         let app = exe.ancestors().nth(3).ok_or("Unexpected app location")?.to_path_buf();
@@ -412,6 +425,13 @@ mod notes_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn plain_paths() {
+        assert_eq!(plain_path(PathBuf::from(r"\\?\C:\Users\me\mormiPlayer")), PathBuf::from(r"C:\Users\me\mormiPlayer"));
+        assert_eq!(plain_path(PathBuf::from(r"\\?\UNC\srv\share\p")), PathBuf::from(r"\\srv\share\p"));
+        assert_eq!(plain_path(PathBuf::from("/Applications/mormiPlayer.app")), PathBuf::from("/Applications/mormiPlayer.app"));
+    }
+
     #[test]
     fn versions() {
         assert!(newer("0.5.1", "0.5.0"));
