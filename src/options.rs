@@ -392,14 +392,11 @@ impl Player {
             Page::Mouse => {
                 ui.heading("Mouse");
                 grid("mouse").show(ui, |ui| {
-                    ui.label("Click");
-                    choice(ui, "mouse_click", &mut d.mouse_click);
-                    ui.end_row();
                     ui.label("Double click");
                     choice(ui, "mouse_double", &mut d.mouse_double);
                     ui.end_row();
                     ui.label("Middle click");
-                    choice(ui, "mouse_middle", &mut d.mouse_middle);
+                    choice(ui, "mouse_middle_button", &mut d.mouse_middle_button);
                     ui.end_row();
                     ui.label("Wheel");
                     choice(ui, "mouse_wheel", &mut d.mouse_wheel);

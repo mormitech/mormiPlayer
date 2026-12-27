@@ -108,8 +108,8 @@ pub fn defaults(cmd: &Cmd) -> Vec<String> {
     cmd.keys
         .iter()
         .filter_map(|k| match k.split_once(':') {
-            Some(("mac", k)) => cfg!(target_os = "macos").then_some(k),
-            Some(("pc", k)) => (!cfg!(target_os = "macos")).then_some(k),
+            Some(("mac", k)) => (cfg!(target_os = "macos") && !super::pc_look()).then_some(k),
+            Some(("pc", k)) => (!cfg!(target_os = "macos") || super::pc_look()).then_some(k),
             _ => Some(*k),
         })
         .map(String::from)

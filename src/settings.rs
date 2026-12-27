@@ -172,13 +172,11 @@ settings! {
     /// the user's own keys: a JSON object of command → keys, see keys.rs ("" = all defaults)
     keys: String = "",
 
-    // Options → Mouse
-    /// "playpause", "none"
-    mouse_click: String = "playpause",
+    // Options → Mouse (a single click only drags the window)
     /// "fullscreen", "playpause", "none"
     mouse_double: String = "fullscreen",
-    /// "mute", "playpause", "fullscreen", "none"
-    mouse_middle: String = "none",
+    /// "fullscreen", "mute", "playpause", "none" (a new name, so the old default "none" is not kept)
+    mouse_middle_button: String = "fullscreen",
     /// "volume", "seek", "none"
     mouse_wheel: String = "volume",
     /// "jump", "volume", "none" (Ctrl+wheel)
@@ -191,9 +189,8 @@ const CHOICES: &[(&str, &[&str])] = &[
     ("loop_mode", &["off", "count", "forever"]),
     ("auto_zoom", &["none", "50", "100", "200", "fit", "fit_larger"]),
     ("after_playback", &["nothing", "exit", "next"]),
-    ("mouse_click", &["playpause", "none"]),
     ("mouse_double", &["fullscreen", "playpause", "none"]),
-    ("mouse_middle", &["mute", "playpause", "fullscreen", "none"]),
+    ("mouse_middle_button", &["fullscreen", "mute", "playpause", "none"]),
     ("mouse_wheel", &["volume", "seek", "none"]),
     ("mouse_ctrl_wheel", &["jump", "volume", "none"]),
     ("mouse_xbuttons", &["file", "jump", "none"]),
@@ -226,7 +223,7 @@ impl Settings {
                 }
             )*};
         }
-        choice!(loop_mode, auto_zoom, after_playback, mouse_click, mouse_double, mouse_middle, mouse_wheel, mouse_ctrl_wheel, mouse_xbuttons);
+        choice!(loop_mode, auto_zoom, after_playback, mouse_double, mouse_middle_button, mouse_wheel, mouse_ctrl_wheel, mouse_xbuttons);
         if self.sub_codepage.trim().is_empty() {
             self.sub_codepage = d.sub_codepage;
         }

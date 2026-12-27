@@ -16,7 +16,18 @@ pub struct Win<'a> {
 /// Shows `body` in its own window. The first time a dialog opens it sits in the middle of the
 /// player window; after that it stays where it is put. Returns true when the user closes it
 /// (the window's close button, or Escape).
-pub fn show(ctx: &egui::Context, w: Win, mut body: impl FnMut(&mut egui::Ui)) -> bool {
+pub fn show(ctx: &egui::Context, w: Win, body: impl FnMut(&mut egui::Ui)) -> bool {
+    show_inner(ctx, w, false, body)
+}
+
+/// A small alert in the style of mormiView's: no title bar, the app icon, a bold heading, the
+/// text and full-width buttons. The window follows the height of what it shows, and the
+/// background drags it.
+pub fn alert(ctx: &egui::Context, w: Win, body: impl FnMut(&mut egui::Ui)) -> bool {
+    show_inner(ctx, w, true, body)
+}
+
+fn show_inner(ctx: &egui::Context, w: Win, alert: bool, mut body: impl FnMut(&mut egui::Ui)) -> bool {
     let id = egui::ViewportId::from_hash_of(("mormiplayer-dialog", w.key));
     let pos_key = egui::Id::unique(("mormiplayer-dialog-pos", w.key));
     let frame = ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT);
@@ -38,6 +49,15 @@ pub fn show(ctx: &egui::Context, w: Win, mut body: impl FnMut(&mut egui::Ui)) ->
     if let Some(p) = pos {
         builder = builder.with_position(p);
     }
+    if alert {
+        builder = builder
+            .with_resizable(false)
+            .with_min_inner_size(Vec2::new(w.size.x, 80.0))
+            .with_title_shown(false)
+            .with_titlebar_shown(false)
+            .with_titlebar_buttons_shown(false)
+            .with_fullsize_content_view(true);
+    }
     let (closed, focused) = ctx.show_viewport_immediate(id, builder, |ui, _class| {
         let focused = ui.input(|i| i.viewport().focused.unwrap_or(false));
         if focused {
@@ -54,7 +74,24 @@ pub fn show(ctx: &egui::Context, w: Win, mut body: impl FnMut(&mut egui::Ui)) ->
                 }
             }
         }
-        egui::CentralPanel::default().show(ui, |ui| body(ui));
+        if alert {
+            let frame = egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin::symmetric(22, 22));
+            egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+                let bg = ui.interact(ui.max_rect(), egui::Id::unique("mormiplayer-alert-drag"), egui::Sense::drag());
+                if bg.drag_started() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                body(ui);
+                // the window takes the height of what it shows
+                let want = ui.min_rect().height() + 44.0;
+                let have = ui.input(|i| i.viewport().inner_rect).map(|r| r.height()).unwrap_or(want);
+                if (want - have).abs() > 1.0 {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(Vec2::new(w.size.x, want)));
+                }
+            });
+        } else {
+            egui::CentralPanel::default().show(ui, |ui| body(ui));
+        }
         (ui.input(|i| i.viewport().close_requested() || i.key_pressed(Key::Escape)), focused)
     });
     // which dialog has the keyboard, for the macOS menu bar's ⌘C / ⌘V / ⌘X / ⌘A
@@ -91,9 +128,3 @@ pub fn send_edit(ctx: &egui::Context, what: &'static str) {
     ctx.data_mut(|d| d.insert_temp(edit_id(), what));
 }
 
-/// A height for a message dialog that fits its text, within reason.
-pub fn message_size(text: &str) -> Vec2 {
-    let lines = text.lines().map(|l| 1 + l.chars().count() / 70).sum::<usize>().max(1);
-    let widest = text.lines().map(|l| l.chars().count()).max().unwrap_or(0).min(90);
-    Vec2::new((widest as f32 * 7.2 + 60.0).clamp(380.0, 680.0), (lines as f32 * 18.0 + 120.0).clamp(160.0, 560.0))
-}

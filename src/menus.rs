@@ -48,6 +48,21 @@ impl Menu for EguiMenu<'_> {
         self.0.add_enabled(enabled, egui::RadioButton::new(selected, label)).clicked()
     }
     fn sub(&mut self, label: &str, enabled: bool, f: &mut dyn FnMut(&mut dyn Menu)) {
+        // a site screenshot shows one top-level menu open (super::smoke_menu)
+        if super::smoke_menu().as_deref() == Some(label) && self.0.layout().main_dir() == egui::Direction::LeftToRight {
+            let r = self.0.add(egui::Button::selectable(true, label));
+            let ctx = self.0.ctx().clone();
+            egui::Area::new(egui::Id::unique("mormiplayer-smoke-menu"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(r.rect.left_bottom() + egui::vec2(0.0, 2.0))
+                .show(&ctx, |ui| {
+                    egui::Frame::menu(ui.style()).show(ui, |ui| {
+                        ui.set_min_width(240.0);
+                        ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| f(&mut EguiMenu(ui)));
+                    });
+                });
+            return;
+        }
         self.0.add_enabled_ui(enabled, |ui| {
             ui.menu_button(label, |ui| f(&mut EguiMenu(ui)));
         });
