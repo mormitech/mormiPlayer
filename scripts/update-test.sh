@@ -18,7 +18,9 @@ case "$(uname -s)" in
 esac
 WANT="$(curl -fsSL https://api.github.com/repos/mormitech/mormiPlayer/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1)"
 echo "copy: $("$EXE" --version | cat); newest release: $WANT"
-limit 60 "$EXE" --update-test | cat
+# into a file, not a pipe: on Windows the restarted player inherits the pipe and keeps it open
+limit 60 "$EXE" --update-test > "$WORK/update-test.out" 2>&1 || { cat "$WORK/update-test.out"; exit 1; }
+cat "$WORK/update-test.out"
 echo "helper started: $(date)"
 for _ in $(seq 1 120); do
   sleep 1
