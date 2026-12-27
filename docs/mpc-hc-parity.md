@@ -6,6 +6,9 @@ shortcuts in `src/mpc-hc/AppSettings.cpp` (`default_wmcmds`), and the panels and
 `src/mpc-hc/*Bar.h`, `*Dlg.h`. Every missing feature has a ticket, labelled
 [`mpc-hc parity`](https://github.com/mormitech/mormiPlayer/issues?q=label%3A%22mpc-hc+parity%22).
 
+MPC-BE (Aleksoid1978/MPC-BE), the newer and more modern fork, is the reference to compare against
+first: where MPC-BE differs from MPC-HC, MPC-BE's behaviour and look win.
+
 Shortcuts are MPC-HC's; on macOS Ctrl is ⌘ and Alt is ⌥.
 
 Status: ✅ done · 🟡 partial · ⬜ not yet · ➖ not planned (DirectShow/Windows-renderer only, #89)
@@ -33,7 +36,7 @@ mpv but were not exercised by hand.
 | Subresync / Navigation / Capture panels | — | ⬜ | #9, #10, #11 |
 | OSD messages | volume, rate, tracks, delays, A-B, file name (N), time (Ctrl+I) | 🟡 (no OSD font options) | #15 |
 | Window title "file - player" | ✅ | ✅ | |
-| Click = play/pause, double-click = full screen | a click waits for the double-click time, so a double click does not also pause; set in Options → Mouse | ✅ | |
+| Double-click and middle click = full screen | a single click does not pause (it only drags the window); set in Options → Mouse | ✅ (differs: MPC-BE pauses on a click) | |
 | Wheel = volume, Ctrl+wheel = large jump | one step per notch; on macOS fingers up is louder, whatever natural scrolling is set to | ✅ | |
 | Auto-hide pointer | while playing: after 5 s in full screen (the floating bottom bar hides with it), after 2 s in a window with View → Hide Pointer While Playing | ✅ | #16 |
 | Remember window size and position | eframe `persist_window` | ✅ | #14 |
@@ -73,7 +76,7 @@ mpv but were not exercised by hand.
 | MPC-HC | Shortcut | mormiPlayer | Status | Ticket |
 |---|---|---|---|---|
 | Seek Bar / Controls / Status / Playlist | Ctrl+1 / 2 / 5 / 7 | toggles, remembered | ✅ | |
-| Full Screen | F, Alt+Enter, F11, double-click | bars come back near the edges | ✅ | |
+| Full Screen | F, Alt+Enter, F11, double-click, middle click, also with nothing loaded | bars come back near the edges | ✅ | |
 | Full screen options (monitor, launch in FS, exit at end, display mode) | | — | ⬜ | #42, #43 |
 | Zoom 25% / 50% / 100% / 200% | Alt+\` / 1 / 2 / 3 | resizes the window to the video | ✅ | #36 |
 | Auto Fit / Auto Fit larger only | Alt+4 / Alt+5 | fits 75% of the screen | ✅ | #36 |

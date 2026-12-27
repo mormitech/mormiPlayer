@@ -87,6 +87,22 @@ enum OnTop {
     WhilePlayingVideo,
 }
 
+impl OnTop {
+    /// The name settings.json keeps it under.
+    fn name(self) -> &'static str {
+        match self {
+            OnTop::Default => "default",
+            OnTop::Always => "always",
+            OnTop::WhilePlaying => "playing",
+            OnTop::WhilePlayingVideo => "playing_video",
+        }
+    }
+
+    fn from_name(s: &str) -> OnTop {
+        [OnTop::Always, OnTop::WhilePlaying, OnTop::WhilePlayingVideo].into_iter().find(|v| v.name() == s).unwrap_or(OnTop::Default)
+    }
+}
+
 /// The Go To dialog (MPC-HC's GoToDlg): a time or a frame number.
 struct GoTo {
     time: String,
@@ -116,8 +132,21 @@ fn wheel_sign() -> f32 {
     })
 }
 
+/// Site screenshots of the Windows and Linux look, taken on a Mac (MORMIPLAYER_SMOKE_PC_LOOK in a
+/// smoke run): the menus in the window, with Ctrl and Alt key names.
+pub(crate) fn pc_look() -> bool {
+    static PC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PC.get_or_init(|| std::env::var_os("MORMIPLAYER_SMOKE_PC_LOOK").is_some() && std::env::args().any(|a| a == "--smoke-test"))
+}
+
+/// Site screenshots: the menu named in MORMIPLAYER_SMOKE_MENU is drawn open.
+pub(crate) fn smoke_menu() -> Option<String> {
+    static M: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    M.get_or_init(|| std::env::var("MORMIPLAYER_SMOKE_MENU").ok().filter(|_| std::env::args().any(|a| a == "--smoke-test"))).clone()
+}
+
 fn sc(s: &str) -> String {
-    if cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") && !pc_look() {
         s.replace("Ctrl+", "⌘").replace("Alt+", "⌥")
     } else {
         s.to_string()
@@ -205,6 +234,8 @@ pub struct Player {
     screenshot: Option<PathBuf>,
     report: Option<PathBuf>,
     screenshot_asked: bool,
+    smoke_key_sent: bool,
+    fullscreen_asked: Option<Instant>,
     shot: Arc<Mutex<Option<Arc<egui::ColorImage>>>>,
     last_title: String,
     /// external subtitle files and their modification time, for auto-reload (MPC-BE)
@@ -221,7 +252,6 @@ pub struct Player {
     last_forward: Option<Instant>,
     options: Option<options::OptionsDlg>,
     /// a click on the video waiting to see whether a second one makes it a double click
-    pending_click: Option<Instant>,
     /// the playlist panel's search text
     pl_filter: String,
     /// the playlists in tabs (MPC-BE), and the tab being renamed
@@ -364,6 +394,8 @@ impl Player {
             screenshot: args.screenshot.clone(),
             report: args.report.clone(),
             screenshot_asked: false,
+            smoke_key_sent: false,
+            fullscreen_asked: None,
             shot: Arc::default(),
             last_title: String::new(),
             sub_files: Vec::new(),
@@ -376,7 +408,6 @@ impl Player {
             close_at_end: false,
             last_forward: None,
             options: None,
-            pending_click: None,
             pl_filter: String::new(),
             // a smoke run reads the tabs only when a test gives it its own settings (and home)
             tabs: if smoke && std::env::var_os("MORMIPLAYER_SMOKE_SETTINGS").is_none() { playlist::Tabs::default() } else { playlist::Tabs::load() },
@@ -406,9 +437,18 @@ impl Player {
                 cc.egui_ctx.set_embed_viewports(true);
                 p.open_history();
             }
+            if std::env::var_os("MORMIPLAYER_SMOKE_ALERT").is_some() {
+                cc.egui_ctx.set_embed_viewports(true);
+                p.dialog("Check for Updates", format!("mormiPlayer {} is the latest version.", updater::VERSION), &[("OK", Act::Close)]);
+            }
         }
         if p.set.normalize {
             p.cmd(&["af", "add", NORMALIZE]);
+        }
+        p.on_top = OnTop::from_name(&p.set.on_top);
+        if !p.set.caption {
+            p.caption = false;
+            cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(false));
         }
         p.apply_settings();
         look::apply(&cc.egui_ctx);
@@ -572,6 +612,7 @@ impl Player {
     fn toggle_forced_only(&mut self) {
         let on = !self.mpv.get_flag("sub-forced-events-only").unwrap_or(false);
         self.mpv.set_flag("sub-forced-events-only", on);
+        self.set.sub_forced_only = on;
         self.set_osd(if on { "Forced subtitles only: on" } else { "Forced subtitles only: off" });
     }
 
@@ -1045,6 +1086,7 @@ impl Player {
     fn toggle_mute(&mut self) {
         let m = !self.st.mute;
         self.mpv.set_flag("mute", m);
+        self.set.mute = m;
         self.set_osd(if m { "Mute: on" } else { "Mute: off" });
     }
 
@@ -1106,7 +1148,10 @@ impl Player {
 
     fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
         self.fullscreen = !self.fullscreen;
+        // the system takes a moment to switch: until then the window's own state is not read back
+        self.fullscreen_asked = Some(Instant::now());
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        ctx.request_repaint_after(Duration::from_millis(100));
     }
 
     fn zoom(&mut self, ctx: &egui::Context, factor: f32) {
@@ -1247,6 +1292,7 @@ impl Player {
 
     fn toggle_caption(&mut self, ctx: &egui::Context) {
         self.caption = !self.caption;
+        self.set.caption = self.caption;
         ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(self.caption));
     }
 
@@ -1275,11 +1321,17 @@ impl Player {
             OnTop::WhilePlaying => playing,
             OnTop::WhilePlayingVideo => playing && self.st.width > 0,
         };
+        // macOS resets a window's level when it leaves full screen, gets or loses its title bar
+        // or comes back from being hidden: the level is sent again after each of those
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        // and once more when a full-screen switch has finished (the system animates it)
+        let switching = self.fullscreen_asked.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+        let state = (want, self.fullscreen, self.caption, focused, switching);
         let key = egui::Id::unique("on-top-applied");
-        let applied = ctx.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+        let applied = ctx.data(|d| d.get_temp::<(bool, bool, bool, bool, bool)>(key));
         self.top_now = want;
-        if want != applied {
-            ctx.data_mut(|d| d.insert_temp(key, want));
+        if applied != Some(state) && (want || applied.is_some_and(|a| a.0)) {
+            ctx.data_mut(|d| d.insert_temp(key, state));
             ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if want { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal }));
         }
     }
@@ -1545,6 +1597,7 @@ impl Player {
             "cached_ahead": self.st.cached_ahead,
             "avsync": self.mpv.get_f64("avsync"),
             "frame_drops": self.mpv.get_i64("frame-drop-count"),
+            "fullscreen": self.fullscreen,
             "preview": self.preview.as_ref().and_then(|p| p.shown.as_ref()).map(|(_, t, tex)| serde_json::json!({"time": t, "size": tex.resolution()})),
             "chapters": self.chapters.1.len(),
             "playlist_count": self.mpv.get_i64("playlist-count"),
@@ -1889,32 +1942,13 @@ impl Player {
             }
         }
 
-        // Options → Mouse. A click waits until it cannot be the first half of a double click,
-        // so a double click only toggles full screen and does not also pause and play.
+        // Options → Mouse. A single click does nothing: it only drags the window.
         if resp.double_clicked() {
-            self.pending_click = None;
             let a = self.set.mouse_double.clone();
             self.mouse_action(&ctx, &a);
-        } else if resp.clicked() && !self.st.idle {
-            if self.set.mouse_double == "none" {
-                let a = self.set.mouse_click.clone();
-                self.mouse_action(&ctx, &a);
-            } else {
-                self.pending_click = Some(Instant::now());
-            }
-        }
-        if let Some(t) = self.pending_click {
-            let wait = Duration::from_secs_f64(ctx.options(|o| o.input_options.max_double_click_delay));
-            if t.elapsed() >= wait {
-                self.pending_click = None;
-                let a = self.set.mouse_click.clone();
-                self.mouse_action(&ctx, &a);
-            } else {
-                ctx.request_repaint_after(wait - t.elapsed());
-            }
         }
         if resp.middle_clicked() {
-            let a = self.set.mouse_middle.clone();
+            let a = self.set.mouse_middle_button.clone();
             self.mouse_action(&ctx, &a);
         }
         if resp.hovered() {
@@ -2012,18 +2046,41 @@ impl Player {
         let on_top = self.top_now;
         let Some(d) = &self.dialog else { return };
         let mut chosen = None;
-        let win = dialogs::Win { key: "message", title: &d.title, size: dialogs::message_size(&d.text), resizable: true, on_top };
-        let closed = dialogs::show(ctx, win, |ui| {
-            let h = (ui.available_height() - 40.0).max(60.0);
-            egui::ScrollArea::vertical().max_height(h).auto_shrink([false, true]).show(ui, |ui| ui.label(&d.text));
+        let win = dialogs::Win { key: "message", title: &d.title, size: egui::vec2(300.0, 200.0), resizable: false, on_top };
+        let closed = dialogs::alert(ctx, win, |ui| {
+            if let Some(icon) = look::app_icon(ui.ctx()) {
+                ui.add(egui::Image::new(&icon).fit_to_exact_size(egui::vec2(52.0, 52.0)));
+                ui.add_space(14.0);
+            }
+            // the heading in bold: egui's font has no bold face, so it is drawn twice, a hair apart
+            let head = ui.painter().layout(d.title.clone(), egui::FontId::proportional(15.0), ui.visuals().strong_text_color(), ui.available_width());
+            let (r, _) = ui.allocate_exact_size(head.size() + egui::vec2(0.6, 0.0), egui::Sense::hover());
+            ui.painter().galley(r.min, head.clone(), Color32::PLACEHOLDER);
+            ui.painter().galley(r.min + egui::vec2(0.6, 0.0), head, Color32::PLACEHOLDER);
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                for (label, act) in &d.buttons {
-                    if ui.button(label).clicked() {
-                        chosen = Some(*act);
-                    }
-                }
+            egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
+                ui.label(egui::RichText::new(&d.text).size(14.0));
             });
+            ui.add_space(16.0);
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            for (n, (label, act)) in d.buttons.iter().enumerate() {
+                if n > 0 {
+                    ui.add_space(6.0);
+                }
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
+                let (fill, text) = if n == 0 {
+                    let blue = if resp.hovered() { Color32::from_rgb(0x2b, 0x8e, 0xff) } else { Color32::from_rgb(0x0a, 0x7a, 0xff) };
+                    (blue, Color32::WHITE)
+                } else {
+                    let w = &ui.visuals().widgets;
+                    (if resp.hovered() { w.hovered.weak_bg_fill } else { w.inactive.weak_bg_fill }, ui.visuals().text_color())
+                };
+                ui.painter().rect_filled(r, 14.0, fill);
+                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(14.0), text);
+                if resp.clicked() || (n == 0 && enter) {
+                    chosen = Some(*act);
+                }
+            }
         });
         if closed && chosen.is_none() {
             chosen = Some(Act::Close);
@@ -2035,6 +2092,20 @@ impl Player {
 }
 
 impl eframe::App for Player {
+    /// A smoke run can press a key after a second (MORMIPLAYER_SMOKE_KEY), as egui input, not
+    /// as a system key press, to check the shortcuts with nothing loaded.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.smoke.is_none() || self.smoke_key_sent || self.started.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        if let Some(key) = std::env::var("MORMIPLAYER_SMOKE_KEY").ok().and_then(|k| egui::Key::from_name(&k)) {
+            self.smoke_key_sent = true;
+            for pressed in [true, false] {
+                raw.events.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE });
+            }
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let was_idle = self.st.idle;
@@ -2069,6 +2140,9 @@ impl eframe::App for Player {
         self.smoke_test(&ctx);
         self.after_playback(&ctx, was_idle);
         self.apply_on_top_state(&ctx);
+        if self.on_top.name() != self.set.on_top {
+            self.set.on_top = self.on_top.name().to_string();
+        }
         if self.smoke.is_none() && self.set != self.saved {
             self.saved = self.set.clone();
             self.set.save();
@@ -2088,7 +2162,10 @@ impl eframe::App for Player {
             self.last_title = title.clone();
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
         }
-        if let Some(fs) = ctx.input(|i| i.viewport().fullscreen) {
+        let switching = self.fullscreen_asked.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+        if switching {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        } else if let Some(fs) = ctx.input(|i| i.viewport().fullscreen) {
             self.fullscreen = fs;
         }
 
@@ -2098,7 +2175,7 @@ impl eframe::App for Player {
             i.pointer.hover_pos().map_or((false, false), |p| (p.y < r.top() + 40.0, p.y > r.bottom() - 90.0))
         });
         // on macOS the menus are in the system menu bar
-        let show_menu = !cfg!(target_os = "macos") && ((!self.fullscreen && self.caption) || (self.fullscreen && near_top));
+        let show_menu = (!cfg!(target_os = "macos") || pc_look()) && ((!self.fullscreen && self.caption) || (self.fullscreen && near_top));
         // in full screen the bottom bar floats over the picture (it never pushes the video up) and
         // goes away, with the pointer, after 5 s without the mouse moving while a file plays
         let resting = !self.st.idle && !self.st.paused && self.pointer_moved.elapsed() > FULLSCREEN_IDLE;

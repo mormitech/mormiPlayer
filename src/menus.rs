@@ -37,17 +37,38 @@ impl Menu for EguiMenu<'_> {
         self.0.add_enabled(enabled, egui::Button::new(label).shortcut_text(key)).clicked()
     }
     fn check(&mut self, label: &str, key: &str, checked: bool, enabled: bool) -> bool {
+        // the same ✓ as the other checked entries, the shortcut on the right like an item's
+        let mut c = checked;
         if key.is_empty() {
-            let mut c = checked;
-            self.0.add_enabled(enabled, egui::Checkbox::new(&mut c, label)).clicked()
-        } else {
-            self.0.add_enabled(enabled, egui::Button::selectable(checked, label).shortcut_text(key)).clicked()
+            return self.0.add_enabled(enabled, egui::Checkbox::new(&mut c, label)).clicked();
         }
+        self.0
+            .horizontal(|ui| {
+                let clicked = ui.add_enabled(enabled, egui::Checkbox::new(&mut c, label)).clicked();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.weak(key));
+                clicked
+            })
+            .inner
     }
     fn radio(&mut self, label: &str, selected: bool, enabled: bool) -> bool {
         self.0.add_enabled(enabled, egui::RadioButton::new(selected, label)).clicked()
     }
     fn sub(&mut self, label: &str, enabled: bool, f: &mut dyn FnMut(&mut dyn Menu)) {
+        // a site screenshot shows one top-level menu open (super::smoke_menu)
+        if super::smoke_menu().as_deref() == Some(label) && self.0.layout().main_dir() == egui::Direction::LeftToRight {
+            let r = self.0.add(egui::Button::selectable(true, label));
+            let ctx = self.0.ctx().clone();
+            egui::Area::new(egui::Id::unique("mormiplayer-smoke-menu"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(r.rect.left_bottom() + egui::vec2(0.0, 2.0))
+                .show(&ctx, |ui| {
+                    egui::Frame::menu(ui.style()).show(ui, |ui| {
+                        ui.set_min_width(240.0);
+                        ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| f(&mut EguiMenu(ui)));
+                    });
+                });
+            return;
+        }
         self.0.add_enabled_ui(enabled, |ui| {
             ui.menu_button(label, |ui| f(&mut EguiMenu(ui)));
         });
@@ -274,22 +295,22 @@ impl Player {
         m.sub("Repeat", true, &mut |m| {
             let file = self.mpv.get_str("loop-file").is_some_and(|s| s != "no");
             let list = self.mpv.get_str("loop-playlist").is_some_and(|s| s != "no");
+            // kept in the settings (Options → Playback's loop and the playlist's), so a restart keeps it
+            let mut pick = None;
             if m.check("Forever", "", file || list, true) {
-                if file || list {
-                    self.mpv.set_str("loop-file", "no");
-                    self.mpv.set_str("loop-playlist", "no");
-                } else {
-                    self.mpv.set_str("loop-file", "inf");
-                }
+                pick = Some(if file || list { ("off", false) } else { ("forever", false) });
             }
             m.sep();
             if m.radio("File", file, true) {
-                self.mpv.set_str("loop-playlist", "no");
-                self.mpv.set_str("loop-file", "inf");
+                pick = Some(("forever", false));
             }
             if m.radio("Playlist", list, true) {
-                self.mpv.set_str("loop-file", "no");
-                self.mpv.set_str("loop-playlist", "inf");
+                pick = Some(("off", true));
+            }
+            if let Some((mode, playlist)) = pick {
+                self.set.loop_mode = mode.to_string();
+                self.set.repeat_playlist = playlist;
+                self.apply_settings();
             }
             m.sep();
             if m.item("A-B (Reset)", "", !idle) {
@@ -492,6 +513,7 @@ impl Player {
             m.sep();
             if m.check("Show Subtitles", "", self.st.sub_visible, true) {
                 self.mpv.set_flag("sub-visibility", !self.st.sub_visible);
+                self.set.sub_show = !self.st.sub_visible;
             }
             if m.item("Load Subtitles…", "", !self.st.idle) {
                 self.subtitle_dialog();
@@ -510,6 +532,7 @@ impl Player {
             let ov = self.mpv.get_str("sub-ass-override").is_some_and(|s| s == "force");
             if m.check("Override All Styles", "", ov, true) {
                 self.mpv.set_str("sub-ass-override", if ov { "yes" } else { "force" });
+                self.set.sub_override_styles = !ov;
             }
             m.note(&format!("Delay: {:.0} ms  (F1 / F2)", self.st.sub_delay * 1000.0));
         }

@@ -108,8 +108,8 @@ pub fn defaults(cmd: &Cmd) -> Vec<String> {
     cmd.keys
         .iter()
         .filter_map(|k| match k.split_once(':') {
-            Some(("mac", k)) => cfg!(target_os = "macos").then_some(k),
-            Some(("pc", k)) => (!cfg!(target_os = "macos")).then_some(k),
+            Some(("mac", k)) => (cfg!(target_os = "macos") && !super::pc_look()).then_some(k),
+            Some(("pc", k)) => (!cfg!(target_os = "macos") || super::pc_look()).then_some(k),
             _ => Some(*k),
         })
         .map(String::from)
@@ -327,6 +327,7 @@ impl Player {
             "sub_prev" => self.cycle_track("sub", false),
             "sub_toggle" => {
                 self.mpv.set_flag("sub-visibility", !self.st.sub_visible);
+                self.set.sub_show = !self.st.sub_visible;
                 self.set_osd(if self.st.sub_visible { "Subtitles: off" } else { "Subtitles: on" });
             }
             "sub_delay_minus" => self.add_sub_delay(-SUB_DELAY_STEP),

@@ -66,6 +66,19 @@ pub fn logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     Some(t)
 }
 
+/// The app icon, for the alerts (packaging/icon).
+pub fn app_icon(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique("mormiplayer-app-icon");
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(t);
+    }
+    let (w, h, rgba) = crate::ui::decode_png_bytes(include_bytes!("../packaging/icon/mormiplayer-256.png")).ok()?;
+    let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
+    let t = ctx.load_texture("app-icon", img, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+    Some(t)
+}
+
 /// macOS: the system's symbol font as the last fallback, for the ⌘ ⌥ ⇧ ⌫ of shortcuts, which
 /// egui's own fonts do not have.
 fn symbol_font(ctx: &egui::Context) {
