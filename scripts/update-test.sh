@@ -5,6 +5,8 @@
 # copy has turned into that release and the helper has started it again.
 # Usage: scripts/update-test.sh PACKAGE
 set -euo pipefail
+# a time limit where `timeout` exists (macOS has none)
+limit() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"; fi; }
 PKG="$1"
 WORK="$(mktemp -d)"
 cp -R "$PKG" "$WORK/"
@@ -16,14 +18,14 @@ case "$(uname -s)" in
 esac
 WANT="$(curl -fsSL https://api.github.com/repos/mormitech/mormiPlayer/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1)"
 echo "copy: $("$EXE" --version | cat); newest release: $WANT"
-timeout 60 "$EXE" --update-test | cat
+limit 60 "$EXE" --update-test | cat
 echo "helper started: $(date)"
 for _ in $(seq 1 120); do
   sleep 1
   # the helper removes its staging folder once the copy is done; until then the program is not
   # started (on Windows a half-copied exe can stop on a system error box that waits forever)
   ls -d "$WORK"/.mormiplayer-update-* >/dev/null 2>&1 && continue
-  HAVE="$(timeout 10 "$EXE" --version 2>/dev/null | cat || true)"
+  HAVE="$(limit 10 "$EXE" --version 2>/dev/null | cat || true)"
   if [ "$HAVE" = "mormiPlayer $WANT" ]; then
     echo "updated: $HAVE"
     sleep 3
