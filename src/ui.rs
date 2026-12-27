@@ -87,6 +87,22 @@ enum OnTop {
     WhilePlayingVideo,
 }
 
+impl OnTop {
+    /// The name settings.json keeps it under.
+    fn name(self) -> &'static str {
+        match self {
+            OnTop::Default => "default",
+            OnTop::Always => "always",
+            OnTop::WhilePlaying => "playing",
+            OnTop::WhilePlayingVideo => "playing_video",
+        }
+    }
+
+    fn from_name(s: &str) -> OnTop {
+        [OnTop::Always, OnTop::WhilePlaying, OnTop::WhilePlayingVideo].into_iter().find(|v| v.name() == s).unwrap_or(OnTop::Default)
+    }
+}
+
 /// The Go To dialog (MPC-HC's GoToDlg): a time or a frame number.
 struct GoTo {
     time: String,
@@ -429,6 +445,11 @@ impl Player {
         if p.set.normalize {
             p.cmd(&["af", "add", NORMALIZE]);
         }
+        p.on_top = OnTop::from_name(&p.set.on_top);
+        if !p.set.caption {
+            p.caption = false;
+            cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(false));
+        }
         p.apply_settings();
         look::apply(&cc.egui_ctx);
         instance::set_context(&cc.egui_ctx);
@@ -591,6 +612,7 @@ impl Player {
     fn toggle_forced_only(&mut self) {
         let on = !self.mpv.get_flag("sub-forced-events-only").unwrap_or(false);
         self.mpv.set_flag("sub-forced-events-only", on);
+        self.set.sub_forced_only = on;
         self.set_osd(if on { "Forced subtitles only: on" } else { "Forced subtitles only: off" });
     }
 
@@ -1064,6 +1086,7 @@ impl Player {
     fn toggle_mute(&mut self) {
         let m = !self.st.mute;
         self.mpv.set_flag("mute", m);
+        self.set.mute = m;
         self.set_osd(if m { "Mute: on" } else { "Mute: off" });
     }
 
@@ -1269,6 +1292,7 @@ impl Player {
 
     fn toggle_caption(&mut self, ctx: &egui::Context) {
         self.caption = !self.caption;
+        self.set.caption = self.caption;
         ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(self.caption));
     }
 
@@ -1300,9 +1324,11 @@ impl Player {
         // macOS resets a window's level when it leaves full screen, gets or loses its title bar
         // or comes back from being hidden: the level is sent again after each of those
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
-        let state = (want, self.fullscreen, self.caption, focused);
+        // and once more when a full-screen switch has finished (the system animates it)
+        let switching = self.fullscreen_asked.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+        let state = (want, self.fullscreen, self.caption, focused, switching);
         let key = egui::Id::unique("on-top-applied");
-        let applied = ctx.data(|d| d.get_temp::<(bool, bool, bool, bool)>(key));
+        let applied = ctx.data(|d| d.get_temp::<(bool, bool, bool, bool, bool)>(key));
         self.top_now = want;
         if applied != Some(state) && (want || applied.is_some_and(|a| a.0)) {
             ctx.data_mut(|d| d.insert_temp(key, state));
@@ -2114,6 +2140,9 @@ impl eframe::App for Player {
         self.smoke_test(&ctx);
         self.after_playback(&ctx, was_idle);
         self.apply_on_top_state(&ctx);
+        if self.on_top.name() != self.set.on_top {
+            self.set.on_top = self.on_top.name().to_string();
+        }
         if self.smoke.is_none() && self.set != self.saved {
             self.saved = self.set.clone();
             self.set.save();

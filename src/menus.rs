@@ -295,22 +295,22 @@ impl Player {
         m.sub("Repeat", true, &mut |m| {
             let file = self.mpv.get_str("loop-file").is_some_and(|s| s != "no");
             let list = self.mpv.get_str("loop-playlist").is_some_and(|s| s != "no");
+            // kept in the settings (Options → Playback's loop and the playlist's), so a restart keeps it
+            let mut pick = None;
             if m.check("Forever", "", file || list, true) {
-                if file || list {
-                    self.mpv.set_str("loop-file", "no");
-                    self.mpv.set_str("loop-playlist", "no");
-                } else {
-                    self.mpv.set_str("loop-file", "inf");
-                }
+                pick = Some(if file || list { ("off", false) } else { ("forever", false) });
             }
             m.sep();
             if m.radio("File", file, true) {
-                self.mpv.set_str("loop-playlist", "no");
-                self.mpv.set_str("loop-file", "inf");
+                pick = Some(("forever", false));
             }
             if m.radio("Playlist", list, true) {
-                self.mpv.set_str("loop-file", "no");
-                self.mpv.set_str("loop-playlist", "inf");
+                pick = Some(("off", true));
+            }
+            if let Some((mode, playlist)) = pick {
+                self.set.loop_mode = mode.to_string();
+                self.set.repeat_playlist = playlist;
+                self.apply_settings();
             }
             m.sep();
             if m.item("A-B (Reset)", "", !idle) {
@@ -513,6 +513,7 @@ impl Player {
             m.sep();
             if m.check("Show Subtitles", "", self.st.sub_visible, true) {
                 self.mpv.set_flag("sub-visibility", !self.st.sub_visible);
+                self.set.sub_show = !self.st.sub_visible;
             }
             if m.item("Load Subtitles…", "", !self.st.idle) {
                 self.subtitle_dialog();
@@ -531,6 +532,7 @@ impl Player {
             let ov = self.mpv.get_str("sub-ass-override").is_some_and(|s| s == "force");
             if m.check("Override All Styles", "", ov, true) {
                 self.mpv.set_str("sub-ass-override", if ov { "yes" } else { "force" });
+                self.set.sub_override_styles = !ov;
             }
             m.note(&format!("Delay: {:.0} ms  (F1 / F2)", self.st.sub_delay * 1000.0));
         }

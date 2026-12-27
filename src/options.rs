@@ -127,6 +127,10 @@ impl Player {
             _ => "no".to_string(),
         };
         m.set_str("loop-file", if lp == "0" { "no" } else { &lp });
+        m.set_str("loop-playlist", if s.repeat_playlist { "inf" } else { "no" });
+        m.set_flag("mute", s.mute);
+        m.set_flag("sub-forced-events-only", s.sub_forced_only);
+        m.set_str("sub-ass-override", if s.sub_override_styles { "force" } else { "yes" });
         let resume = s.remember_position && self.smoke.is_none();
         m.set_str("resume-playback", if resume { "yes" } else { "no" });
         m.set_str("save-position-on-quit", if resume { "yes" } else { "no" });

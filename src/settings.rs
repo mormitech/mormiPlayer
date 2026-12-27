@@ -112,6 +112,18 @@ settings! {
     // Options → Player
     /// one player for every file opened (MPC-HC "Use the same player for each media file")
     single_instance: bool = true,
+    /// View → Caption & Menu
+    caption: bool = true,
+    /// Play → Volume → Mute
+    mute: bool = false,
+    /// Play → Repeat → Playlist (the file's own repeat is loop_mode)
+    repeat_playlist: bool = false,
+    /// Subtitles → Forced Only
+    sub_forced_only: bool = false,
+    /// Subtitles → Override All Styles
+    sub_override_styles: bool = false,
+    /// View → On Top, kept between runs: "default", "always", "playing", "playing_video"
+    on_top: String = "default",
     /// hide the pointer over the video while playing, in a window too (MPC-BE)
     hide_pointer: bool = true,
     /// remember where each file was left and start there next time
@@ -189,6 +201,7 @@ const CHOICES: &[(&str, &[&str])] = &[
     ("loop_mode", &["off", "count", "forever"]),
     ("auto_zoom", &["none", "50", "100", "200", "fit", "fit_larger"]),
     ("after_playback", &["nothing", "exit", "next"]),
+    ("on_top", &["default", "always", "playing", "playing_video"]),
     ("mouse_double", &["fullscreen", "playpause", "none"]),
     ("mouse_middle_button", &["fullscreen", "mute", "playpause", "none"]),
     ("mouse_wheel", &["volume", "seek", "none"]),
@@ -223,7 +236,7 @@ impl Settings {
                 }
             )*};
         }
-        choice!(loop_mode, auto_zoom, after_playback, mouse_double, mouse_middle_button, mouse_wheel, mouse_ctrl_wheel, mouse_xbuttons);
+        choice!(on_top, loop_mode, auto_zoom, after_playback, mouse_double, mouse_middle_button, mouse_wheel, mouse_ctrl_wheel, mouse_xbuttons);
         if self.sub_codepage.trim().is_empty() {
             self.sub_codepage = d.sub_codepage;
         }
