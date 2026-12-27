@@ -16,13 +16,14 @@ case "$(uname -s)" in
 esac
 WANT="$(curl -fsSL https://api.github.com/repos/mormitech/mormiPlayer/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1)"
 echo "copy: $("$EXE" --version | cat); newest release: $WANT"
-"$EXE" --update-test | cat
+timeout 60 "$EXE" --update-test | cat
+echo "helper started: $(date)"
 for _ in $(seq 1 120); do
   sleep 1
   # the helper removes its staging folder once the copy is done; until then the program is not
   # started (on Windows a half-copied exe can stop on a system error box that waits forever)
   ls -d "$WORK"/.mormiplayer-update-* >/dev/null 2>&1 && continue
-  HAVE="$("$EXE" --version 2>/dev/null | cat || true)"
+  HAVE="$(timeout 10 "$EXE" --version 2>/dev/null | cat || true)"
   if [ "$HAVE" = "mormiPlayer $WANT" ]; then
     echo "updated: $HAVE"
     sleep 3
