@@ -191,6 +191,18 @@ fn download_verified(asset: &(String, String, u64), sums_url: &str) -> Result<Pa
     Ok(dest)
 }
 
+/// `--update-test`: download the newest release, check it and install it over this copy, as
+/// Download and Install does, without any window. Used by scripts/update-test.sh, here and in CI.
+pub fn update_test() -> Result<String, String> {
+    let r = latest()?.ok_or("No release found")?;
+    let (Some(asset), Some(sums)) = (r.asset.clone(), r.sums_url.clone()) else {
+        return Err(format!("Release {} has no package or checksum file for this system", r.version));
+    };
+    let pkg = download_verified(&asset, &sums)?;
+    install(&pkg)?;
+    Ok(r.version)
+}
+
 pub fn download(release: &Release, tx: Sender<Msg>) {
     let (Some(asset), Some(sums)) = (release.asset.clone(), release.sums_url.clone()) else {
         let _ = tx.send(Msg::Failed("No package for this platform".into()));
@@ -208,11 +220,24 @@ fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// Windows' canonical paths start with \\?\ (\\?\C:\..., \\?\UNC\server\...), which xcopy and
+/// other tools refuse ("Invalid drive specification"): back to the usual form.
+fn plain_path(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        p
+    }
+}
+
 /// Where the running app lives and whether we may replace it.
 fn target() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     // started through a symlink (Homebrew's bin/), the app is where the link points
-    let exe = fs::canonicalize(&exe).unwrap_or(exe);
+    let exe = plain_path(fs::canonicalize(&exe).unwrap_or(exe));
     let root = if cfg!(target_os = "macos") {
         // .../mormiPlayer.app/Contents/MacOS/mormiplayer
         let app = exe.ancestors().nth(3).ok_or("Unexpected app location")?.to_path_buf();
@@ -299,20 +324,32 @@ pub fn install(pkg: &Path) -> Result<(), String> {
         // files over the app folder, trying again while Windows still holds the old ones, and
         // starts the player. `ping` is the pause: `timeout` fails without a console of its own.
         let cmd = std::env::temp_dir().join(format!("mormiplayer-update-{pid}.cmd"));
+        let log = std::env::temp_dir().join("mormiplayer-update.log");
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        let sys = Path::new(&system).join("System32");
+        // the system's own tools by their full path: another `find` (Git's) may come first in PATH
+        let (tasklist, find, ping, xcopy) = (sys.join("tasklist.exe"), sys.join("find.exe"), sys.join("PING.EXE"), sys.join("xcopy.exe"));
         fs::write(
             &cmd,
             format!(
-                "@echo off\r\nset n=0\r\n:wait\r\ntasklist /FI \"PID eq {pid}\" 2>nul | find \"{pid}\" >nul || goto copy\r\n\
-                 set /a n+=1\r\nif %n% gtr 120 goto copy\r\nping -n 2 127.0.0.1 >nul\r\ngoto wait\r\n\
-                 :copy\r\nset t=0\r\n:again\r\nxcopy /e /y /q /i /r \"{new}\" \"{cur}\" >nul && goto done\r\n\
-                 set /a t+=1\r\nif %t% gtr 15 goto done\r\nping -n 2 127.0.0.1 >nul\r\ngoto again\r\n\
-                 :done\r\nrmdir /s /q \"{stg}\"\r\nstart \"\" \"{cur}\\mormiplayer.exe\"\r\n(goto) 2>nul & del \"%~f0\"\r\n",
-                new = new.display()
+                "@echo off\r\nset L=\"{log}\"\r\necho %date% %time% waiting for {pid} >> %L%\r\nset n=0\r\n:wait\r\n\
+                 \"{tasklist}\" /FI \"PID eq {pid}\" /NH 2>nul | \"{find}\" \"{pid}\" >nul || goto copy\r\n\
+                 set /a n+=1\r\nif %n% gtr 120 goto copy\r\n\"{ping}\" -n 2 127.0.0.1 >nul\r\ngoto wait\r\n\
+                 :copy\r\necho %date% %time% copying after %n% s >> %L%\r\nset t=0\r\n:again\r\n\
+                 \"{xcopy}\" /e /y /q /i /r \"{new}\" \"{cur}\" >> %L% 2>&1 && goto done\r\n\
+                 set /a t+=1\r\nif %t% gtr 15 goto done\r\n\"{ping}\" -n 2 127.0.0.1 >nul\r\ngoto again\r\n\
+                 :done\r\necho %date% %time% copy done (retries %t%), starting the player >> %L%\r\n\
+                 rmdir /s /q \"{stg}\"\r\nstart \"\" \"{cur}\\mormiplayer.exe\"\r\n(goto) 2>nul & del \"%~f0\"\r\n",
+                new = new.display(),
+                log = log.display(),
+                tasklist = tasklist.display(),
+                find = find.display(),
+                ping = ping.display(),
+                xcopy = xcopy.display(),
             ),
         )
         .map_err(|e| e.to_string())?;
-        let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-        spawn_detached(Command::new(Path::new(&system).join("System32").join("cmd.exe")).arg("/c").arg(&cmd))
+        spawn_detached(Command::new(sys.join("cmd.exe")).arg("/c").arg(&cmd))
     }
 }
 
@@ -388,6 +425,13 @@ mod notes_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn plain_paths() {
+        assert_eq!(plain_path(PathBuf::from(r"\\?\C:\Users\me\mormiPlayer")), PathBuf::from(r"C:\Users\me\mormiPlayer"));
+        assert_eq!(plain_path(PathBuf::from(r"\\?\UNC\srv\share\p")), PathBuf::from(r"\\srv\share\p"));
+        assert_eq!(plain_path(PathBuf::from("/Applications/mormiPlayer.app")), PathBuf::from("/Applications/mormiPlayer.app"));
+    }
+
     #[test]
     fn versions() {
         assert!(newer("0.5.1", "0.5.0"));

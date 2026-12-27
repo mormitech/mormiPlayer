@@ -45,7 +45,7 @@ use crate::{
 pub const VIDEO_EXTS: &[&str] = &[
     "mkv", "mp4", "m4v", "avi", "mov", "webm", "ts", "m2ts", "mts", "mpg", "mpeg", "vob", "ogv", "ogg", "ogm",
     "flv", "wmv", "asf", "3gp", "divx", "xvid", "rm", "rmvb", "mxf", "y4m", "h264", "h265", "hevc", "mp3",
-    "flac", "m4a", "aac", "opus", "wav", "mka", "mk3d", "3g2", "oga", "ac3", "dts", "wma", "m3u", "m3u8", "pls",
+    "flac", "m4a", "aac", "opus", "wav", "mka", "mk3d", "3g2", "oga", "ac3", "dts", "wma", "m3u", "m3u8", "pls", "mpcpl",
 ];
 pub const SUB_EXTS: &[&str] = &["srt", "ass", "ssa", "sub", "idx", "vtt", "sup", "smi", "txt", "lrc"];
 pub const AUDIO_EXTS: &[&str] = &["mka", "ac3", "eac3", "dts", "aac", "m4a", "mp3", "flac", "opus", "ogg", "wav", "thd"];
@@ -218,6 +218,7 @@ pub struct Player {
     caption: bool,
     goto: Option<GoTo>,
     pointer_moved: Instant,
+    pointer_hidden: bool,
     /// the full-screen bottom bar's height, measured as it is drawn
     bar_height: f32,
     fullscreen: bool,
@@ -380,6 +381,7 @@ impl Player {
             caption: true,
             goto: None,
             pointer_moved: Instant::now(),
+            pointer_hidden: false,
             bar_height: 70.0,
             fullscreen: false,
             osd: None,
@@ -496,7 +498,19 @@ impl Player {
         self.save_position();
         self.to_main();
         let p = path.to_string_lossy().into_owned();
-        self.cmd(&["loadfile", &p, "replace"]);
+        if ext == "mpcpl" {
+            // MPC-HC's playlist: mpv does not read it, so its entries go in one by one
+            let items = std::fs::read_to_string(path).map(|t| playlist::parse_mpcpl(&t, path.parent().unwrap_or(Path::new(".")))).unwrap_or_default();
+            if items.is_empty() {
+                self.set_osd("The playlist is empty or could not be read");
+                return;
+            }
+            for (i, f) in items.iter().enumerate() {
+                self.cmd(&["loadfile", f, if i == 0 { "replace" } else { "append" }]);
+            }
+        } else {
+            self.cmd(&["loadfile", &p, "replace"]);
+        }
         if self.set.auto_load_folder && !self.no_folder_once {
             self.load_folder_around(path);
         }
@@ -512,13 +526,13 @@ impl Player {
     /// in natural order, go into the playlist before and after the file that opened.
     fn load_folder_around(&mut self, path: &Path) {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-        if !path.is_file() || matches!(ext.as_str(), "m3u" | "m3u8" | "pls") {
+        if !path.is_file() || matches!(ext.as_str(), "m3u" | "m3u8" | "pls" | "mpcpl") {
             return;
         }
         let Some(dir) = path.parent() else { return };
         let files: Vec<PathBuf> = folder::media_in(dir).into_iter().filter(|f| {
             let e = f.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-            !matches!(e.as_str(), "m3u" | "m3u8" | "pls")
+            !matches!(e.as_str(), "m3u" | "m3u8" | "pls" | "mpcpl")
         }).collect();
         let Some(at) = files.iter().position(|f| f == path) else { return };
         for (i, f) in files[..at].iter().enumerate() {
@@ -663,12 +677,42 @@ impl Player {
 
     /// The status bar time: played or left (MPC-BE), with or without milliseconds.
     fn time_text(&self) -> String {
-        let f = if self.set.show_ms { fmt_time_ms } else { fmt_time };
+        let f = |t: f64| {
+            let s = if self.set.show_ms { fmt_time_ms(t) } else { fmt_time(t) };
+            self.drop_hours(s)
+        };
         if self.set.remaining_time {
             format!("-{} / {}", f((self.st.duration - self.st.time).max(0.0)), f(self.st.duration))
         } else {
             format!("{} / {}", f(self.st.time), f(self.st.duration))
         }
+    }
+
+    /// A time for the status bar or the OSD, without "00:" for files under an hour unless
+    /// Show Zero Hours is on (MPC-BE).
+    pub(super) fn fmt(&self, t: f64) -> String {
+        self.drop_hours(fmt_time(t))
+    }
+
+    fn drop_hours(&self, s: String) -> String {
+        if self.set.zero_hours || self.st.duration >= 3600.0 {
+            s
+        } else {
+            s.strip_prefix("00:").map(String::from).unwrap_or(s)
+        }
+    }
+
+    /// Subtitle Position Left / Right: mpv cannot move a line sideways step by step, so the lines
+    /// go to the left edge, the middle or the right edge.
+    pub(super) fn sub_side(&mut self, right: bool) {
+        let now = self.mpv.get_str("sub-align-x").unwrap_or_default();
+        let next = match (now.as_str(), right) {
+            ("left", true) | ("right", false) => "center",
+            (_, true) => "right",
+            (_, false) => "left",
+        };
+        self.mpv.set_str("sub-align-x", next);
+        self.set_osd(format!("Subtitles: {next}"));
     }
 
     /// Opens a URL (or a path typed in the Open dialog).
@@ -1159,6 +1203,8 @@ impl Player {
         self.fullscreen = !self.fullscreen;
         // the system takes a moment to switch: until then the window's own state is not read back
         self.fullscreen_asked = Some(Instant::now());
+        // the 5 s before the pointer hides start now, not at the next mouse move
+        self.pointer_moved = Instant::now();
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
         ctx.request_repaint_after(Duration::from_millis(100));
     }
@@ -1171,6 +1217,18 @@ impl Player {
         let extra = ctx.content_rect().size() - self.video_rect_size(ctx);
         let size = Vec2::new(self.st.width as f32, self.st.height as f32) * factor / ppp + extra;
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+    }
+
+    /// Zoom Window + / − (MPC-HC): the window grows or shrinks in steps of 10% of the video size.
+    fn zoom_step(&mut self, ctx: &egui::Context, bigger: bool) {
+        if self.st.width <= 0 || self.fullscreen {
+            return;
+        }
+        let now = self.video_rect_size(ctx).x * ctx.pixels_per_point() / self.st.width as f32;
+        let steps = (now * 10.0).round() + if bigger { 1.0 } else { -1.0 };
+        let f = (steps / 10.0).clamp(0.1, 4.0);
+        self.zoom(ctx, f);
+        self.set_osd(format!("Zoom: {:.0}%", f * 100.0));
     }
 
     fn video_rect_size(&self, ctx: &egui::Context) -> Vec2 {
@@ -1375,18 +1433,12 @@ impl Player {
     }
 
     fn save_playlist(&mut self) {
-        let Some(f) = rfd::FileDialog::new().set_file_name("playlist.m3u").add_filter("M3U playlist", &["m3u", "m3u8"]).save_file() else { return };
         let n = self.mpv.get_i64("playlist-count").unwrap_or(0);
-        let mut out = String::from("#EXTM3U\n");
-        for i in 0..n {
-            if let Some(e) = self.mpv.get_str(&format!("playlist/{i}/filename")) {
-                out.push_str(&e);
-                out.push('\n');
-            }
-        }
-        match std::fs::write(&f, out) {
-            Ok(()) => self.set_osd("Playlist saved"),
-            Err(e) => self.dialog("Save Playlist", format!("Could not save the playlist.\n\n{e}"), &[("OK", Act::Close)]),
+        let items: Vec<String> = (0..n).filter_map(|i| self.mpv.get_str(&format!("playlist/{i}/filename"))).collect();
+        match playlist::save_dialog(&items) {
+            Some(Ok(())) => self.set_osd("Playlist saved"),
+            Some(Err(e)) => self.dialog("Save Playlist", format!("Could not save the playlist.\n\n{e}"), &[("OK", Act::Close)]),
+            None => {}
         }
     }
 
@@ -1962,8 +2014,9 @@ impl Player {
             let age = at.elapsed().as_secs_f32();
             if age < 2.0 {
                 let pos = rect.left_top() + Vec2::new(12.0, 10.0);
-                let font = egui::FontId::proportional(18.0);
-                ui.painter().text(pos + Vec2::splat(1.5), egui::Align2::LEFT_TOP, text, font.clone(), Color32::BLACK);
+                let size = self.set.osd_size as f32;
+                let font = if self.set.osd_mono { egui::FontId::monospace(size) } else { egui::FontId::proportional(size) };
+                ui.painter().text(pos + Vec2::splat((size / 12.0).max(1.0)), egui::Align2::LEFT_TOP, text, font.clone(), Color32::BLACK);
                 ui.painter().text(pos, egui::Align2::LEFT_TOP, text, font, Color32::WHITE);
                 ctx.request_repaint_after(Duration::from_millis(100));
             } else {
@@ -2048,8 +2101,9 @@ impl Player {
         if ctx.input(|i| i.pointer.delta() != Vec2::ZERO) {
             self.pointer_moved = Instant::now();
         }
+        let mut hide = false;
         if !self.st.idle && !self.st.paused {
-            let hide = if self.fullscreen {
+            hide = if self.fullscreen {
                 self.pointer_moved.elapsed() > FULLSCREEN_IDLE
             } else {
                 self.set.hide_pointer && resp.hovered() && self.pointer_moved.elapsed() > Duration::from_secs(2)
@@ -2059,6 +2113,12 @@ impl Player {
             } else if self.fullscreen || self.set.hide_pointer {
                 ctx.request_repaint_after(Duration::from_millis(500));
             }
+        }
+        // egui applies the cursor only while it knows the pointer is in the window; after the
+        // switch to full screen it does not until the mouse moves, so tell the window directly
+        if hide != self.pointer_hidden {
+            self.pointer_hidden = hide;
+            ctx.send_viewport_cmd(egui::ViewportCommand::CursorVisible(!hide));
         }
     }
 

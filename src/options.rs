@@ -386,6 +386,20 @@ impl Player {
                     ui.end_row();
                 });
                 ui.checkbox(&mut d.jump_keyframes, "Fast seek: jumps land on keyframes");
+                ui.add_space(6.0);
+                ui.strong("On-screen messages (OSD)");
+                grid("osd").show(ui, |ui| {
+                    ui.label("Text size");
+                    ui.add(egui::DragValue::new(&mut d.osd_size).range(8..=72).suffix(" pt"));
+                    ui.end_row();
+                    ui.label("Font");
+                    egui::ComboBox::from_id_salt("osd-font").selected_text(if d.osd_mono { "Fixed width" } else { "Normal" }).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut d.osd_mono, false, "Normal");
+                        ui.selectable_value(&mut d.osd_mono, true, "Fixed width");
+                    });
+                    ui.end_row();
+                });
+                ui.checkbox(&mut d.zero_hours, "Show zero hours (00:) for files under an hour");
                 if ui.button("Reset Jumps").clicked() {
                     let def = Settings::default();
                     d.jump_small_ms = def.jump_small_ms;

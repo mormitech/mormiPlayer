@@ -1,6 +1,6 @@
 [package]
 name = "mormiplayer"
-version = "0.14.1"
+version = "0.15.0"
 edition = "2021"
 description = "mormiPlayer: an MPC-HC style video player built on libmpv"
 license = "GPL-3.0-or-later"
@@ -18,6 +18,7 @@ png = "0.17"
 arboard = "3"
 keepawake = "0.6"
 trash = "5"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]

@@ -206,6 +206,7 @@ impl Player {
         for (label, v) in [
             ("Remaining Time", &mut self.set.remaining_time),
             ("Show Milliseconds", &mut self.set.show_ms),
+            ("Show Zero Hours", &mut self.set.zero_hours),
             ("Hide Pointer While Playing", &mut self.set.hide_pointer),
         ] {
             if m.check(label, "", *v, true) {
@@ -227,6 +228,14 @@ impl Player {
                     self.zoom(&ctx, f);
                 }
             }
+            m.sep();
+            if m.item("Zoom Window +", &self.key("zoom_in"), true) {
+                self.zoom_step(&ctx, true);
+            }
+            if m.item("Zoom Window -", &self.key("zoom_out"), true) {
+                self.zoom_step(&ctx, false);
+            }
+            m.sep();
             if m.item("Auto Fit", &self.key("auto_fit"), true) {
                 self.auto_fit(&ctx, false);
             }
@@ -534,6 +543,14 @@ impl Player {
                 self.mpv.set_str("sub-ass-override", if ov { "yes" } else { "force" });
                 self.set.sub_override_styles = !ov;
             }
+            m.sub("Position", true, &mut |m| {
+                for (label, id) in [("Up", "sub_up"), ("Down", "sub_down"), ("Left", "sub_left"), ("Right", "sub_right"), ("Restore", "sub_pos_reset")] {
+                    if m.item(label, &self.key(id), true) {
+                        let ctx = m.ctx();
+                        self.run_command(&ctx, id);
+                    }
+                }
+            });
             m.note(&format!("Delay: {:.0} ms  (F1 / F2)", self.st.sub_delay * 1000.0));
         }
         if kind == "audio" {

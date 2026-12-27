@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, Key, Modifiers};
 
-use super::{fmt_time, sc, Act, Jump, OnTop, Player, AUDIO_DELAY_STEP, SUB_DELAY_STEP};
+use super::{sc, Act, Jump, OnTop, Player, AUDIO_DELAY_STEP, SUB_DELAY_STEP};
 
 pub struct Cmd {
     pub id: &'static str,
@@ -50,11 +50,14 @@ pub const COMMANDS: &[Cmd] = &[
     c("zoom_50", "Zoom 50%", &["Alt+1"]),
     c("zoom_100", "Zoom 100%", &["Alt+2"]),
     c("zoom_200", "Zoom 200%", &["Alt+3"]),
+    c("zoom_in", "Zoom Window +", &["Alt++"]),
+    c("zoom_out", "Zoom Window -", &["Alt+-"]),
     c("auto_fit", "Auto Fit", &["Alt+4"]),
     c("auto_fit_larger", "Auto Fit (Larger Only)", &["Alt+5"]),
     c("on_top", "Always on Top", &["Ctrl+A"]),
     c("osd_time", "Show Current Time", &["Ctrl+I"]),
     c("osd_name", "Show File Name", &["N"]),
+    c("osd_clock", "Show Local Time", &[]),
     c("boss", "Boss Key (pause and minimize)", &["B"]),
     // Play
     c("play_pause", "Play / Pause", &["Space"]),
@@ -79,6 +82,9 @@ pub const COMMANDS: &[Cmd] = &[
     c("sub_smaller", "Subtitle Size -", &["Ctrl+-"]),
     c("sub_up", "Subtitle Position Up", &["Ctrl+Shift++"]),
     c("sub_down", "Subtitle Position Down", &["Ctrl+Shift+-"]),
+    c("sub_left", "Subtitle Position Left", &[]),
+    c("sub_right", "Subtitle Position Right", &[]),
+    c("sub_pos_reset", "Subtitle Position Restore", &[]),
     c("sub_step_next", "Subtitle: Shift to Next Line", &["Alt+PgDn"]),
     c("sub_step_prev", "Subtitle: Shift to Previous Line", &["Alt+PgUp"]),
     c("sub_seek_prev", "Seek to Previous Subtitle", &["Y"]),
@@ -294,10 +300,13 @@ impl Player {
             "zoom_50" => self.zoom(ctx, 0.5),
             "zoom_100" => self.zoom(ctx, 1.0),
             "zoom_200" => self.zoom(ctx, 2.0),
+            "zoom_in" => self.zoom_step(ctx, true),
+            "zoom_out" => self.zoom_step(ctx, false),
             "auto_fit" => self.auto_fit(ctx, false),
             "auto_fit_larger" => self.auto_fit(ctx, true),
             "on_top" => self.on_top = if self.on_top == OnTop::Always { OnTop::Default } else { OnTop::Always },
-            "osd_time" => self.set_osd(format!("{} / {}", fmt_time(self.st.time), fmt_time(self.st.duration))),
+            "osd_time" => self.set_osd(format!("{} / {}", self.fmt(self.st.time), self.fmt(self.st.duration))),
+            "osd_clock" => self.set_osd(chrono::Local::now().format("%H:%M:%S").to_string()),
             "osd_name" if !idle => {
                 let name = self.st.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| self.st.title.clone());
                 self.set_osd(name);
@@ -338,6 +347,13 @@ impl Player {
             }
             "sub_up" => self.cmd(&["add", "sub-pos", "-1"]),
             "sub_down" => self.cmd(&["add", "sub-pos", "1"]),
+            "sub_left" => self.sub_side(false),
+            "sub_right" => self.sub_side(true),
+            "sub_pos_reset" => {
+                self.mpv.set_f64("sub-pos", 100.0);
+                self.mpv.set_str("sub-align-x", "center");
+                self.set_osd("Subtitle position restored");
+            }
             "sub_step_next" => self.cmd(&["sub-step", "1"]),
             "sub_step_prev" => self.cmd(&["sub-step", "-1"]),
             "sub_seek_prev" => self.cmd(&["sub-seek", "-1"]),
