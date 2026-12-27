@@ -311,20 +311,32 @@ pub fn install(pkg: &Path) -> Result<(), String> {
         // files over the app folder, trying again while Windows still holds the old ones, and
         // starts the player. `ping` is the pause: `timeout` fails without a console of its own.
         let cmd = std::env::temp_dir().join(format!("mormiplayer-update-{pid}.cmd"));
+        let log = std::env::temp_dir().join("mormiplayer-update.log");
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        let sys = Path::new(&system).join("System32");
+        // the system's own tools by their full path: another `find` (Git's) may come first in PATH
+        let (tasklist, find, ping, xcopy) = (sys.join("tasklist.exe"), sys.join("find.exe"), sys.join("PING.EXE"), sys.join("xcopy.exe"));
         fs::write(
             &cmd,
             format!(
-                "@echo off\r\nset n=0\r\n:wait\r\ntasklist /FI \"PID eq {pid}\" 2>nul | find \"{pid}\" >nul || goto copy\r\n\
-                 set /a n+=1\r\nif %n% gtr 120 goto copy\r\nping -n 2 127.0.0.1 >nul\r\ngoto wait\r\n\
-                 :copy\r\nset t=0\r\n:again\r\nxcopy /e /y /q /i /r \"{new}\" \"{cur}\" >nul && goto done\r\n\
-                 set /a t+=1\r\nif %t% gtr 15 goto done\r\nping -n 2 127.0.0.1 >nul\r\ngoto again\r\n\
-                 :done\r\nrmdir /s /q \"{stg}\"\r\nstart \"\" \"{cur}\\mormiplayer.exe\"\r\n(goto) 2>nul & del \"%~f0\"\r\n",
-                new = new.display()
+                "@echo off\r\nset L=\"{log}\"\r\necho %date% %time% waiting for {pid} >> %L%\r\nset n=0\r\n:wait\r\n\
+                 \"{tasklist}\" /FI \"PID eq {pid}\" /NH 2>nul | \"{find}\" \"{pid}\" >nul || goto copy\r\n\
+                 set /a n+=1\r\nif %n% gtr 120 goto copy\r\n\"{ping}\" -n 2 127.0.0.1 >nul\r\ngoto wait\r\n\
+                 :copy\r\necho %date% %time% copying after %n% s >> %L%\r\nset t=0\r\n:again\r\n\
+                 \"{xcopy}\" /e /y /q /i /r \"{new}\" \"{cur}\" >> %L% 2>&1 && goto done\r\n\
+                 set /a t+=1\r\nif %t% gtr 15 goto done\r\n\"{ping}\" -n 2 127.0.0.1 >nul\r\ngoto again\r\n\
+                 :done\r\necho %date% %time% copy done (retries %t%), starting the player >> %L%\r\n\
+                 rmdir /s /q \"{stg}\"\r\nstart \"\" \"{cur}\\mormiplayer.exe\"\r\n(goto) 2>nul & del \"%~f0\"\r\n",
+                new = new.display(),
+                log = log.display(),
+                tasklist = tasklist.display(),
+                find = find.display(),
+                ping = ping.display(),
+                xcopy = xcopy.display(),
             ),
         )
         .map_err(|e| e.to_string())?;
-        let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
-        spawn_detached(Command::new(Path::new(&system).join("System32").join("cmd.exe")).arg("/c").arg(&cmd))
+        spawn_detached(Command::new(sys.join("cmd.exe")).arg("/c").arg(&cmd))
     }
 }
 

@@ -35,4 +35,7 @@ for _ in $(seq 1 120); do
   fi
 done
 echo "the copy did not turn into $WANT (still: ${HAVE:-unknown})"
+# the Windows helper's log
+for l in "${TEMP:-/tmp}/mormiplayer-update.log" "${TMP:-/tmp}/mormiplayer-update.log"; do [ -f "$l" ] && cat "$l" && break; done
+ls -la "$WORK" "$APP" | head -40
 exit 1
