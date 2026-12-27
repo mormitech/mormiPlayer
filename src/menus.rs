@@ -37,12 +37,18 @@ impl Menu for EguiMenu<'_> {
         self.0.add_enabled(enabled, egui::Button::new(label).shortcut_text(key)).clicked()
     }
     fn check(&mut self, label: &str, key: &str, checked: bool, enabled: bool) -> bool {
+        // the same ✓ as the other checked entries, the shortcut on the right like an item's
+        let mut c = checked;
         if key.is_empty() {
-            let mut c = checked;
-            self.0.add_enabled(enabled, egui::Checkbox::new(&mut c, label)).clicked()
-        } else {
-            self.0.add_enabled(enabled, egui::Button::selectable(checked, label).shortcut_text(key)).clicked()
+            return self.0.add_enabled(enabled, egui::Checkbox::new(&mut c, label)).clicked();
         }
+        self.0
+            .horizontal(|ui| {
+                let clicked = ui.add_enabled(enabled, egui::Checkbox::new(&mut c, label)).clicked();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.weak(key));
+                clicked
+            })
+            .inner
     }
     fn radio(&mut self, label: &str, selected: bool, enabled: bool) -> bool {
         self.0.add_enabled(enabled, egui::RadioButton::new(selected, label)).clicked()

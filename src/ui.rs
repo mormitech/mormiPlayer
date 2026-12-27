@@ -1297,11 +1297,15 @@ impl Player {
             OnTop::WhilePlaying => playing,
             OnTop::WhilePlayingVideo => playing && self.st.width > 0,
         };
+        // macOS resets a window's level when it leaves full screen, gets or loses its title bar
+        // or comes back from being hidden: the level is sent again after each of those
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(true));
+        let state = (want, self.fullscreen, self.caption, focused);
         let key = egui::Id::unique("on-top-applied");
-        let applied = ctx.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+        let applied = ctx.data(|d| d.get_temp::<(bool, bool, bool, bool)>(key));
         self.top_now = want;
-        if want != applied {
-            ctx.data_mut(|d| d.insert_temp(key, want));
+        if applied != Some(state) && (want || applied.is_some_and(|a| a.0)) {
+            ctx.data_mut(|d| d.insert_temp(key, state));
             ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(if want { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal }));
         }
     }
