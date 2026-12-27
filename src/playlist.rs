@@ -37,7 +37,7 @@ pub fn parse_mpcpl(text: &str, base: &Path) -> Vec<String> {
             let n = f.next()?.trim().parse::<u64>().ok()?;
             (f.next()? == "filename").then_some(())?;
             let name = f.next()?.trim();
-            let full = if name.contains("://") || Path::new(name).is_absolute() { name.to_string() } else { base.join(name).to_string_lossy().into_owned() };
+            let full = if name.contains("://") || Path::new(name).has_root() { name.to_string() } else { base.join(name).to_string_lossy().into_owned() };
             Some((n, full))
         })
         .collect();
@@ -767,7 +767,9 @@ mod tests {
         assert!(text.starts_with("MPCPLAYLIST\r\n1,type,0\r\n1,filename,/v/b.mkv"));
         assert_eq!(parse_mpcpl(&text, Path::new("/v")), items);
         let mpc = "MPCPLAYLIST\r\n2,type,0\r\n2,filename,second.mkv\r\n1,filename,first.mkv\r\n1,subtitle,first.srt\r\n";
-        assert_eq!(parse_mpcpl(mpc, Path::new("/v")), vec!["/v/first.mkv", "/v/second.mkv"]);
+        let base = Path::new("/v");
+        let want: Vec<String> = ["first.mkv", "second.mkv"].iter().map(|f| base.join(f).to_string_lossy().into_owned()).collect();
+        assert_eq!(parse_mpcpl(mpc, base), want);
         assert!(parse_mpcpl("#EXTM3U\n/x.mkv\n", Path::new("/")).is_empty());
         assert!(playlist_text(Path::new("p.m3u"), &items).starts_with("#EXTM3U\n/v/b.mkv\n"));
     }
