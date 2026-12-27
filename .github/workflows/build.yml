@@ -92,10 +92,12 @@ jobs:
       # Download and Install end to end: a copy of the package updates itself to the newest release
       - name: Update check (Linux)
         if: runner.os == 'Linux'
+        timeout-minutes: 5
         continue-on-error: true
         run: xvfb-run -a -s "-screen 0 1280x800x24" scripts/update-test.sh target/release/mormiPlayer
       - name: Update check (Windows)
         if: runner.os == 'Windows'
+        timeout-minutes: 5
         continue-on-error: true
         shell: bash
         env:

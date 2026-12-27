@@ -19,8 +19,11 @@ echo "copy: $("$EXE" --version | cat); newest release: $WANT"
 "$EXE" --update-test | cat
 for _ in $(seq 1 120); do
   sleep 1
+  # the helper removes its staging folder once the copy is done; until then the program is not
+  # started (on Windows a half-copied exe can stop on a system error box that waits forever)
+  ls -d "$WORK"/.mormiplayer-update-* >/dev/null 2>&1 && continue
   HAVE="$("$EXE" --version 2>/dev/null | cat || true)"
-  if [ "$HAVE" = "mormiPlayer $WANT" ] && ! ls -d "$WORK"/.mormiplayer-update-* >/dev/null 2>&1; then
+  if [ "$HAVE" = "mormiPlayer $WANT" ]; then
     echo "updated: $HAVE"
     sleep 3
     # the helper starts the new version: stop it again (with another copy of the player already
