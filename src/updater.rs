@@ -191,6 +191,18 @@ fn download_verified(asset: &(String, String, u64), sums_url: &str) -> Result<Pa
     Ok(dest)
 }
 
+/// `--update-test`: download the newest release, check it and install it over this copy, as
+/// Download and Install does, without any window. Used by scripts/update-test.sh, here and in CI.
+pub fn update_test() -> Result<String, String> {
+    let r = latest()?.ok_or("No release found")?;
+    let (Some(asset), Some(sums)) = (r.asset.clone(), r.sums_url.clone()) else {
+        return Err(format!("Release {} has no package or checksum file for this system", r.version));
+    };
+    let pkg = download_verified(&asset, &sums)?;
+    install(&pkg)?;
+    Ok(r.version)
+}
+
 pub fn download(release: &Release, tx: Sender<Msg>) {
     let (Some(asset), Some(sums)) = (release.asset.clone(), release.sums_url.clone()) else {
         let _ = tx.send(Msg::Failed("No package for this platform".into()));

@@ -1,0 +1,38 @@
+#!/bin/bash
+# End-to-end check of Help > Check for Updates > Download and Install: copies the given package
+# (mormiPlayer.app on macOS, the mormiPlayer folder elsewhere) to a temporary folder, lets that copy
+# download the newest GitHub release, check its SHA-256 and install itself, then waits until the
+# copy has turned into that release and the helper has started it again.
+# Usage: scripts/update-test.sh PACKAGE
+set -euo pipefail
+PKG="$1"
+WORK="$(mktemp -d)"
+cp -R "$PKG" "$WORK/"
+APP="$WORK/$(basename "$PKG")"
+case "$(uname -s)" in
+  Darwin) EXE="$APP/Contents/MacOS/mormiplayer" ;;
+  MINGW*|MSYS*|CYGWIN*) EXE="$APP/mormiplayer.exe" ;;
+  *) EXE="$APP/mormiplayer" ;;
+esac
+WANT="$(curl -fsSL https://api.github.com/repos/mormitech/mormiPlayer/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p' | head -1)"
+echo "copy: $("$EXE" --version | cat); newest release: $WANT"
+"$EXE" --update-test | cat
+for _ in $(seq 1 120); do
+  sleep 1
+  HAVE="$("$EXE" --version 2>/dev/null | cat || true)"
+  if [ "$HAVE" = "mormiPlayer $WANT" ] && ! ls -d "$WORK"/.mormiplayer-update-* >/dev/null 2>&1; then
+    echo "updated: $HAVE"
+    sleep 3
+    # the helper starts the new version: stop it again (with another copy of the player already
+    # running, the new one hands over to it and quits, so it is not seen)
+    if command -v pgrep >/dev/null; then
+      pids="$(pgrep -f "$(basename "$WORK")/" || true)"
+      [ -n "$pids" ] && echo "restarted: yes" && kill $pids || echo "restarted: not seen"
+    else
+      taskkill //F //IM mormiplayer.exe >/dev/null 2>&1 && echo "restarted: yes" || echo "restarted: not seen"
+    fi
+    exit 0
+  fi
+done
+echo "the copy did not turn into $WANT (still: ${HAVE:-unknown})"
+exit 1

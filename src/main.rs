@@ -19,6 +19,16 @@ pub use cmdline::Args;
 
 fn main() -> eframe::Result {
     let raw: Vec<String> = std::env::args().skip(1).collect();
+    if raw == ["--update-test"] {
+        match updater::update_test() {
+            Ok(v) => println!("installing {v}"),
+            Err(e) => {
+                eprintln!("mormiplayer: update test: {e}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
     let cwd = std::env::current_dir().unwrap_or_default();
     let args = match cmdline::parse(&raw, &cwd) {
         Ok(a) => a,

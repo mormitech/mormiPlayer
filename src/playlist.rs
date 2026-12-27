@@ -24,6 +24,52 @@ pub enum SortBy {
     Size,
 }
 
+/// MPC-HC's own playlist file (.mpcpl): a "MPCPLAYLIST" line, then "n,filename,path" per entry
+/// (with "n,type,0" and other fields, which are skipped). Relative paths are taken from `base`.
+pub fn parse_mpcpl(text: &str, base: &Path) -> Vec<String> {
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
+    if lines.next().map(str::trim) != Some("MPCPLAYLIST") {
+        return Vec::new();
+    }
+    let mut v: Vec<(u64, String)> = lines
+        .filter_map(|l| {
+            let mut f = l.trim_end_matches('\r').splitn(3, ',');
+            let n = f.next()?.trim().parse::<u64>().ok()?;
+            (f.next()? == "filename").then_some(())?;
+            let name = f.next()?.trim();
+            let full = if name.contains("://") || Path::new(name).is_absolute() { name.to_string() } else { base.join(name).to_string_lossy().into_owned() };
+            Some((n, full))
+        })
+        .collect();
+    v.sort_by_key(|(n, _)| *n);
+    v.into_iter().map(|(_, f)| f).collect()
+}
+
+/// A playlist file's text: .mpcpl in MPC-HC's format, anything else as M3U.
+pub fn playlist_text(path: &Path, items: &[String]) -> String {
+    let mpcpl = path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("mpcpl"));
+    let mut out = String::from(if mpcpl { "MPCPLAYLIST\r\n" } else { "#EXTM3U\n" });
+    for (i, e) in items.iter().enumerate() {
+        if mpcpl {
+            out.push_str(&format!("{n},type,0\r\n{n},filename,{e}\r\n", n = i + 1));
+        } else {
+            out.push_str(e);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Save Playlist: asks where, M3U or MPC-HC's .mpcpl, and writes the list.
+pub fn save_dialog(items: &[String]) -> Option<Result<(), String>> {
+    let f = rfd::FileDialog::new()
+        .set_file_name("playlist.m3u")
+        .add_filter("M3U playlist", &["m3u", "m3u8"])
+        .add_filter("MPC-HC playlist", &["mpcpl"])
+        .save_file()?;
+    Some(std::fs::write(&f, playlist_text(&f, items)).map_err(|e| e.to_string()))
+}
+
 /// One playlist entry as the sort sees it.
 pub struct Entry {
     pub filename: String,
@@ -287,16 +333,13 @@ impl Player {
     }
 
     fn save_m3u(&mut self, items: &[String]) {
-        let Some(f) = rfd::FileDialog::new().set_file_name("playlist.m3u").add_filter("M3U playlist", &["m3u", "m3u8"]).save_file() else { return };
-        let mut out = String::from("#EXTM3U\n");
-        for e in items {
-            out.push_str(e);
-            out.push('\n');
-        }
-        if std::fs::write(&f, out).is_ok() {
-            self.set_osd("Playlist saved");
+        match save_dialog(items) {
+            Some(Ok(())) => self.set_osd("Playlist saved"),
+            Some(Err(e)) => self.set_osd(format!("Could not save the playlist: {e}")),
+            None => {}
         }
     }
+
 
     /// The tab strip: one tab per playlist (▶ marks the one playing), + to add one, right click to
     /// rename or delete.
@@ -715,6 +758,18 @@ mod tests {
         }
         assert_eq!(l, o);
         assert!(moves(&[0, 1, 2]).is_empty());
+    }
+
+    #[test]
+    fn mpcpl_round_trip() {
+        let items = vec!["/v/b.mkv".to_string(), "https://example.com/x.mp4".to_string()];
+        let text = playlist_text(Path::new("/tmp/p.mpcpl"), &items);
+        assert!(text.starts_with("MPCPLAYLIST\r\n1,type,0\r\n1,filename,/v/b.mkv"));
+        assert_eq!(parse_mpcpl(&text, Path::new("/v")), items);
+        let mpc = "MPCPLAYLIST\r\n2,type,0\r\n2,filename,second.mkv\r\n1,filename,first.mkv\r\n1,subtitle,first.srt\r\n";
+        assert_eq!(parse_mpcpl(mpc, Path::new("/v")), vec!["/v/first.mkv", "/v/second.mkv"]);
+        assert!(parse_mpcpl("#EXTM3U\n/x.mkv\n", Path::new("/")).is_empty());
+        assert!(playlist_text(Path::new("p.m3u"), &items).starts_with("#EXTM3U\n/v/b.mkv\n"));
     }
 
     #[test]

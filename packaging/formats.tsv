@@ -41,3 +41,4 @@ wma	audio	audio/x-ms-wma
 m3u	playlist	audio/x-mpegurl
 m3u8	playlist	application/vnd.apple.mpegurl
 pls	playlist	audio/x-scpls
+mpcpl	playlist	application/x-mpc-playlist

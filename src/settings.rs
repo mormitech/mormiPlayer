@@ -106,6 +106,11 @@ settings! {
     remaining_time: bool = false,
     /// status bar shows milliseconds (MPC-BE)
     show_ms: bool = false,
+    /// status bar and OSD times show the hours (00:) for files under an hour too (MPC-BE)
+    zero_hours: bool = true,
+    /// OSD text size in points, and a fixed-width font instead of the normal one (MPC-HC Tweaks)
+    osd_size: u32 = 18u32,
+    osd_mono: bool = false,
     /// a picture of the video at the time under the pointer, over the seek bar (MPC-HC)
     seek_preview: bool = true,
 
@@ -226,6 +231,7 @@ impl Settings {
         self.web_height = self.web_height.min(4320);
         self.loop_count = self.loop_count.clamp(1, 999);
         self.history_max = self.history_max.clamp(1, 100_000);
+        self.osd_size = self.osd_size.clamp(8, 72);
         self.jump_small_ms = self.jump_small_ms.clamp(10, 3_600_000);
         self.jump_medium_ms = self.jump_medium_ms.clamp(10, 3_600_000);
         self.jump_large_ms = self.jump_large_ms.clamp(10, 3_600_000);

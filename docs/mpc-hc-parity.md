@@ -32,9 +32,9 @@ mpv but were not exercised by hand.
 | Caption & Menu (Ctrl+0) | hides menu bar and title bar; dragging the video moves the window, with or without them | ✅ | #5 |
 | View presets Minimal / Compact / Normal (1/2/3) | — | ⬜ | #4 |
 | Information / Statistics panels (Ctrl+3 / Ctrl+4) | — | ⬜ | #6, #7 |
-| Playlist panel (Ctrl+7) | side panel: double-click plays, drag to reorder, Add…, Clear, Save .m3u, context menu Play/Move Up/Move Down/Remove/Copy Path/Open Containing Folder; .m3u/.pls open as playlists (mpv) | 🟡 (no .mpcpl) | #8 |
+| Playlist panel (Ctrl+7) | side panel: double-click plays, drag to reorder, Add…, Clear, Save .m3u or .mpcpl, sort, context menu Play/Move Up/Move Down/Remove/Copy Path/Open Containing Folder; .m3u/.pls open as playlists (mpv), MPC-HC's .mpcpl too | ✅ | #8 |
 | Subresync / Navigation / Capture panels | — | ⬜ | #9, #10, #11 |
-| OSD messages | volume, rate, tracks, delays, A-B, file name (N), time (Ctrl+I) | 🟡 (no OSD font options) | #15 |
+| OSD messages | volume, rate, tracks, delays, A-B, file name (N), time (Ctrl+I), local time; text size and normal or fixed-width font (Options → Tweaks) | ✅ | #15 |
 | Window title "file - player" | ✅ | ✅ | |
 | Double-click and middle click = full screen | a single click does not pause (it only drags the window); set in Options → Mouse | ✅ (differs: MPC-BE pauses on a click) | |
 | Wheel = volume, Ctrl+wheel = large jump | one step per notch; on macOS fingers up is louder, whatever natural scrolling is set to | ✅ | |
@@ -80,7 +80,7 @@ mpv but were not exercised by hand.
 | Full screen options (monitor, launch in FS, exit at end, display mode) | | — | ⬜ | #42, #43 |
 | Zoom 25% / 50% / 100% / 200% | Alt+\` / 1 / 2 / 3 | resizes the window to the video | ✅ | #36 |
 | Auto Fit / Auto Fit larger only | Alt+4 / Alt+5 | fits 75% of the screen | ✅ | #36 |
-| Zoom Window + / − | | — | ⬜ | #36 |
+| Zoom Window + / − | Alt++ / Alt+- | the window grows or shrinks by 10% of the video size | ✅ | #36 |
 | Video Frame: Normal / Stretch / Touch from Inside / Outside | | `keepaspect`, `panscan` | 🟡 (no Half/Double/Zoom 1-2) | #37 |
 | Aspect Ratio presets, Next Preset | | Default, 4:3, 5:4, 16:9, 2.35:1, 1.85:1 | ✅ | #39 |
 | Pan & Scan | numpad | Rotate Clockwise + Reset | 🟡 | #38 |
@@ -154,7 +154,7 @@ mpv but were not exercised by hand.
 | Options → Mouse, Advanced | | ✅ | #71, #73 |
 | Web interface | — | ⬜ | #72 |
 | Home Page, About | ✅ | ✅ | |
-| Check for Updates (download, SHA-256, install) | as mormiAmp/mormiCommander | 🟡 (download + check verified against v0.5.0; install step not tried yet) | #74 |
+| Check for Updates (download, SHA-256, install) | as mormiAmp/mormiCommander | ✅ (scripts/update-test.sh: a copy updates itself to the newest release; run on macOS, and in CI on Windows and Linux) | #74 |
 | Remind Me to Check Weekly | removed in 0.8: the player goes online only when asked | — | |
 | Command Line Switches | `--help` | 🟡 | #75 |
 | Translations | — | ⬜ | #76 |
@@ -172,7 +172,7 @@ Theora/OGG: decoder present; CI's Linux codec matrix encodes and plays a Theora 
 | macOS arm64 .app with libmpv + FFmpeg bundled (no Homebrew loaded, verified) | ✅ | |
 | Linux x64 tar.gz with bundled `lib/` (smoke test passes in CI under Xvfb + Mesa) | ✅ (needs glibc ≥ 2.39) | #85 (AppImage) |
 | Windows x64 zip with libmpv-2.dll, and an Inno Setup installer; CI plays the test clip on Windows with Mesa's software OpenGL (D3D11 hardware decoding not tried on a real GPU) | ✅ | #84, #83 |
-| macOS Intel/universal, notarization | ⬜ | #81, #82 |
+| macOS Intel/universal | ⬜ | #81 (notarization #82 dropped for now) |
 | App icon (window, .app, .exe, .desktop) | ✅ | #86 |
 | Native macOS menu bar | ✅ | #87 |
 | Media keys / Now Playing | ⬜ | #79 |
@@ -197,10 +197,10 @@ with MPC-HC's. These features exist only in MPC-BE and are labelled
 | File → Load Audio…, auto-load same-name audio next to the video and in `fandub/`, `audio/` (verified) | ✅ | #96 |
 | Sound processing: channel mixer, bass to LFE, center level, gain, filter presets | ⬜ | #97 |
 | Stereo 3D modes and stereo subtitles | ⬜ | #98 |
-| Remaining time (View menu or click the status-bar time), milliseconds | 🟡 (no clock OSD) | #99 |
+| Remaining time (View menu or click the status-bar time), milliseconds, Show Zero Hours, local time OSD | ✅ | #99 |
 | Full-screen flybar | ⬜ | #100 |
 | Navigate → Jump: small 1 s / medium 5 s / large 20 s, next/previous keyframe (Shift+Right/Left), Jump to Beginning (Home) | ✅ (distances in Options → Tweaks, #49) | #101 |
-| Subtitle Forced Only, Reload, auto-reload when the file changes, .lrc lyrics | 🟡 (no shift up/down, Save Subtitle) | #102 |
+| Subtitle Forced Only, Reload, auto-reload when the file changes, .lrc lyrics, Position Up/Down/Left/Right/Restore | ✅ (left/right moves the lines to an edge, mpv has no sideways step; Save Subtitle is #30) | #102 |
 | Move to primary screen, toggle drag-by-video | ⬜ | #103 |
 | HDR / Dolby Vision output, tone mapping | ⬜ | #104 |
 | Next/previous video stream (Video Track menu) | ✅ | #105 |
