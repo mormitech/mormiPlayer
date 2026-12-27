@@ -166,36 +166,40 @@ impl Player {
             let needle = dlg.filter.trim().to_lowercase();
             let shown: Vec<usize> = (0..items.len()).filter(|&i| needle.is_empty() || items[i].path.to_lowercase().contains(&needle)).collect();
             ui.horizontal(|ui| {
-                let f = ui.add(egui::TextEdit::singleline(&mut dlg.filter).hint_text("Search").desired_width(300.0));
+                let f = ui.add(dialogs::field(&mut dlg.filter).hint_text("Search the history").desired_width(320.0));
                 if dlg.focus {
                     f.request_focus();
                     dlg.focus = false;
                 }
-                ui.label(format!("{} of {}", shown.len(), items.len()));
+                ui.weak(format!("{} of {}", shown.len(), items.len()));
             });
             ui.separator();
             let enter = ui.input(|i| i.key_pressed(Key::Enter));
             let delete = ui.input(|i| i.key_pressed(Key::Delete) || (i.modifiers.command && i.key_pressed(Key::Backspace))) && !ui.ctx().egui_wants_keyboard_input();
-            let bottom = 34.0;
+            let bottom = 50.0;
             egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(ui.available_height() - bottom).show(ui, |ui| {
                 // the file name takes the width the two narrow columns leave
                 let (pos_w, when_w) = (80.0, 110.0);
                 let name_w = (ui.available_width() - pos_w - when_w - 16.0).max(120.0);
                 ui.horizontal(|ui| {
-                    ui.allocate_ui_with_layout(Vec2::new(name_w, 18.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.allocate_ui_with_layout(Vec2::new(name_w, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.set_min_width(name_w);
                         ui.add_space(4.0);
-                        ui.strong("File");
+                        ui.weak("File");
                     });
-                    ui.add_sized([pos_w, 18.0], egui::Label::new(egui::RichText::new("Left at").strong()));
-                    ui.add_sized([when_w, 18.0], egui::Label::new(egui::RichText::new("Played").strong()));
+                    ui.add_sized([pos_w, 20.0], egui::Label::new(egui::RichText::new("Left at").weak()));
+                    ui.add_sized([when_w, 20.0], egui::Label::new(egui::RichText::new("Played").weak()));
                 });
+                if shown.is_empty() {
+                    ui.add_space(40.0);
+                    ui.vertical_centered(|ui| ui.weak(if items.is_empty() { "No files played yet." } else { "No file matches the search." }));
+                }
                 for &i in &shown {
                     let it = &items[i];
                     let sel = dlg.selected.contains(&i);
                     ui.horizontal(|ui| {
                         let r = ui
-                            .add_sized([name_w, 20.0], egui::Button::selectable(sel, name(&it.path)).right_text("").truncate())
+                            .add_sized([name_w, 26.0], egui::Button::selectable(sel, name(&it.path)).right_text("").truncate())
                             .on_hover_text(&it.path);
                         if r.clicked() {
                             if ui.input(|i| i.modifiers.command) {
@@ -217,25 +221,25 @@ impl Player {
                                 reveal = Some(it.path.clone());
                             }
                         });
-                        ui.add_sized([pos_w, 20.0], egui::Label::new(position(&it.path).map(clock).unwrap_or_default()));
-                        ui.add_sized([when_w, 20.0], egui::Label::new(ago(it.played, t_now)));
+                        ui.add_sized([pos_w, 26.0], egui::Label::new(position(&it.path).map(clock).unwrap_or_default()));
+                        ui.add_sized([when_w, 26.0], egui::Label::new(ago(it.played, t_now)));
                     });
                 }
             });
             ui.separator();
-            ui.horizontal(|ui| {
-                let any = !dlg.selected.is_empty();
-                if ui.add_enabled(any, egui::Button::new("Play")).clicked() || (enter && any) {
+            let any = !dlg.selected.is_empty();
+            dialogs::footer(ui, |ui| {
+                if ui.add_enabled(any, dialogs::primary("Play")).clicked() || (enter && any) {
                     play = dlg.selected.first().map(|&i| items[i].path.clone());
                 }
-                if ui.add_enabled(any, egui::Button::new("Remove")).clicked() || (delete && any) {
-                    remove = true;
-                }
-                if ui.add_enabled(any, egui::Button::new("Copy Paths")).clicked() {
+                if ui.add_enabled(any, dialogs::secondary("Copy Paths")).clicked() {
                     copy = true;
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_enabled(!items.is_empty(), egui::Button::new("Clear History")).clicked() {
+                if ui.add_enabled(any, dialogs::secondary("Remove")).clicked() || (delete && any) {
+                    remove = true;
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if ui.add_enabled(!items.is_empty(), dialogs::secondary("Clear History")).clicked() {
                         clear = true;
                     }
                 });

@@ -109,6 +109,8 @@ struct GoTo {
     frame: String,
     error: Option<String>,
     focus: bool,
+    /// the frame field was used last: Go goes to the frame
+    by_frame: bool,
 }
 
 /// Menu shortcut text: MPC-HC's Ctrl/Alt become ⌘/⌥ on macOS.
@@ -436,6 +438,14 @@ impl Player {
             if std::env::var_os("MORMIPLAYER_SMOKE_HISTORY").is_some() {
                 cc.egui_ctx.set_embed_viewports(true);
                 p.open_history();
+            }
+            if std::env::var_os("MORMIPLAYER_SMOKE_OPEN").is_some() {
+                cc.egui_ctx.set_embed_viewports(true);
+                p.open_url_dialog();
+            }
+            if std::env::var_os("MORMIPLAYER_SMOKE_GOTO").is_some() {
+                cc.egui_ctx.set_embed_viewports(true);
+                p.open_goto();
             }
             if std::env::var_os("MORMIPLAYER_SMOKE_ALERT").is_some() {
                 cc.egui_ctx.set_embed_viewports(true);
@@ -813,11 +823,11 @@ impl Player {
         let mut browse = 0;
         let mut height = self.set.web_height;
         let has_ytdl = self.ytdl.is_some();
-        let win = dialogs::Win { key: "open", title: "Open", size: Vec2::new(540.0, 210.0), resizable: false, on_top };
+        let win = dialogs::Win { key: "open", title: "Open", size: Vec2::new(600.0, 220.0), resizable: false, on_top };
         let closed = dialogs::show(ctx, win, |ui| {
-            egui::Grid::new(egui::Id::unique("open-grid")).num_columns(3).show(ui, |ui| {
-                ui.label("Open:");
-                let t = ui.add(egui::TextEdit::singleline(&mut d.target).desired_width(320.0).hint_text("file or URL"));
+            egui::Grid::new(egui::Id::unique("open-grid")).num_columns(3).spacing([12.0, 10.0]).show(ui, |ui| {
+                ui.label("File or URL");
+                let t = ui.add_sized([360.0, 30.0], dialogs::field(&mut d.target).hint_text("File, folder or web address"));
                 if d.focus {
                     t.request_focus();
                     d.focus = false;
@@ -825,17 +835,17 @@ impl Player {
                 if t.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     ok = true;
                 }
-                if ui.button("Browse…").clicked() {
+                if ui.add(dialogs::secondary("Browse…")).clicked() {
                     browse = 1;
                 }
                 ui.end_row();
-                ui.label("Dub:");
-                ui.add(egui::TextEdit::singleline(&mut d.dub).desired_width(320.0).hint_text("optional audio file"));
-                if ui.button("Browse…").clicked() {
+                ui.label("Dub audio");
+                ui.add_sized([360.0, 30.0], dialogs::field(&mut d.dub).hint_text("Optional"));
+                if ui.add(dialogs::secondary("Browse…")).clicked() {
                     browse = 2;
                 }
                 ui.end_row();
-                ui.label("Web video:");
+                ui.label("Web video");
                 egui::ComboBox::from_id_salt("web-height")
                     .selected_text(WEB_HEIGHTS.iter().find(|(h, _)| *h == height).map_or("Best", |(_, l)| *l))
                     .show_ui(ui, |ui| {
@@ -846,14 +856,13 @@ impl Player {
                 ui.end_row();
             });
             if !has_ytdl {
-                ui.weak("YouTube and other web pages need yt-dlp (not found). Direct media URLs work without it.");
+                ui.weak("YouTube and other web pages need yt-dlp, which was not found. Direct media URLs work without it.");
             }
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if ui.button("OK").clicked() {
+            dialogs::footer(ui, |ui| {
+                if ui.add(dialogs::primary("Open")).clicked() {
                     ok = true;
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.add(dialogs::secondary("Cancel")).clicked() {
                     close = true;
                 }
             });
@@ -1241,6 +1250,7 @@ impl Player {
             frame: if fps > 0.0 { format!("{}", (self.st.time * fps).round() as i64) } else { String::new() },
             error: None,
             focus: true,
+            by_frame: false,
         });
     }
 
@@ -1386,42 +1396,57 @@ impl Player {
         let fps = self.mpv.get_f64("container-fps").unwrap_or(0.0);
         let mut go: Option<f64> = None;
         let mut close = false;
-        let win = dialogs::Win { key: "goto", title: "Go To…", size: Vec2::new(440.0, 190.0), resizable: false, on_top };
+        let win = dialogs::Win { key: "goto", title: "Go To", size: Vec2::new(420.0, 200.0), resizable: false, on_top };
         let closed = dialogs::show(ctx, win, |ui| {
-            egui::Grid::new(egui::Id::unique("goto-grid")).num_columns(3).show(ui, |ui| {
-                ui.label("Time (hh:mm:ss.ms):");
-                let t = ui.text_edit_singleline(&mut g.time);
+            let mut enter = None;
+            egui::Grid::new(egui::Id::unique("goto-grid")).num_columns(3).spacing([12.0, 10.0]).show(ui, |ui| {
+                ui.label("Time");
+                let t = ui.add_sized([160.0, 30.0], dialogs::field(&mut g.time));
                 if g.focus {
                     t.request_focus();
                     g.focus = false;
                 }
-                let enter = t.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                if ui.button("Go!").clicked() || enter {
-                    match parse_time(&g.time) {
-                        Some(v) => go = Some(v),
-                        None => g.error = Some("Not a time: use hh:mm:ss.ms".into()),
-                    }
+                if t.gained_focus() || t.changed() {
+                    g.by_frame = false;
                 }
+                if t.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    enter = Some(false);
+                }
+                ui.weak("hh:mm:ss.ms");
                 ui.end_row();
-                ui.label("Frame:");
-                let f = ui.add_enabled(fps > 0.0, egui::TextEdit::singleline(&mut g.frame));
-                let enter = f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                if ui.add_enabled(fps > 0.0, egui::Button::new("Go!")).clicked() || enter {
-                    match g.frame.trim().parse::<f64>() {
-                        Ok(n) if n >= 0.0 => go = Some(n / fps),
-                        _ => g.error = Some("Not a frame number".into()),
-                    }
+                ui.label("Frame");
+                let f = ui.add_enabled_ui(fps > 0.0, |ui| ui.add_sized([160.0, 30.0], dialogs::field(&mut g.frame))).inner;
+                if f.gained_focus() || f.changed() {
+                    g.by_frame = true;
                 }
+                if f.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    enter = Some(true);
+                }
+                ui.weak(if fps > 0.0 { format!("{fps:.3} fps") } else { "no frame rate".into() });
                 ui.end_row();
             });
             if let Some(e) = &g.error {
-                ui.colored_label(Color32::LIGHT_RED, e);
+                ui.colored_label(Color32::from_rgb(0xff, 0x6b, 0x6b), e);
             }
-            if fps > 0.0 {
-                ui.weak(format!("{fps:.3} fps"));
-            }
-            if ui.button("Cancel").clicked() {
-                close = true;
+            let mut go_by = enter;
+            dialogs::footer(ui, |ui| {
+                if ui.add(dialogs::primary("Go")).clicked() {
+                    go_by = Some(g.by_frame && fps > 0.0);
+                }
+                if ui.add(dialogs::secondary("Cancel")).clicked() {
+                    close = true;
+                }
+            });
+            match go_by {
+                Some(true) => match g.frame.trim().parse::<f64>() {
+                    Ok(n) if n >= 0.0 => go = Some(n / fps),
+                    _ => g.error = Some("Not a frame number.".into()),
+                },
+                Some(false) => match parse_time(&g.time) {
+                    Some(v) => go = Some(v),
+                    None => g.error = Some("Not a time: use hh:mm:ss.ms.".into()),
+                },
+                None => {}
             }
         });
         if closed {
@@ -1505,11 +1530,15 @@ impl Player {
             }
             updater::Msg::Failed(e) => self.dialog("Check for Updates", format!("The update did not work.\n\n{e}"), &[("OK", Act::Close)]),
             updater::Msg::Available(rel) => {
-                let mut notes: String = rel.notes.chars().take(800).collect();
-                if notes.len() < rel.notes.len() {
+                let all = updater::plain_notes(&rel.notes);
+                let mut notes: String = all.chars().take(800).collect();
+                if notes.len() < all.len() {
                     notes.push('…');
                 }
-                let head = format!("mormiPlayer {} is available (you have {}).\n\n{notes}", rel.version, updater::VERSION);
+                let mut head = format!("mormiPlayer {} is available. You have {}.", rel.version, updater::VERSION);
+                if !notes.is_empty() {
+                    head.push_str(&format!("\n\nWhat's new:\n{notes}"));
+                }
                 let can = rel.asset.is_some() && rel.sums_url.is_some() && updater::can_install();
                 self.update_pending = Some(rel);
                 if can {
@@ -2045,6 +2074,33 @@ impl Player {
     fn draw_dialog(&mut self, ctx: &egui::Context) {
         let on_top = self.top_now;
         let Some(d) = &self.dialog else { return };
+        // the system's own message box, as mormiAmp and the other mormi apps show them (a smoke
+        // run draws it in the window instead, as it must not wait for an answer)
+        if self.smoke.is_none() {
+            let d = self.dialog.take().unwrap();
+            let label = |i: usize| d.buttons.get(i).map(|b| b.0.clone()).unwrap_or_default();
+            let buttons = match d.buttons.len() {
+                0 | 1 => rfd::MessageButtons::OkCustom(if d.buttons.is_empty() { "OK".into() } else { label(0) }),
+                2 => rfd::MessageButtons::OkCancelCustom(label(0), label(1)),
+                _ => rfd::MessageButtons::YesNoCancelCustom(label(0), label(1), label(2)),
+            };
+            let error = ["did not", "could not", "Could not"].iter().any(|p| d.text.contains(p));
+            let answer = rfd::MessageDialog::new()
+                .set_level(if error { rfd::MessageLevel::Error } else { rfd::MessageLevel::Info })
+                .set_title(&d.title)
+                .set_description(&d.text)
+                .set_buttons(buttons)
+                .show();
+            let pick = |i: usize| d.buttons.get(i).map(|b| b.1);
+            let act = match answer {
+                rfd::MessageDialogResult::Custom(l) => d.buttons.iter().find(|b| b.0 == l).map(|b| b.1),
+                rfd::MessageDialogResult::Ok | rfd::MessageDialogResult::Yes => pick(0),
+                rfd::MessageDialogResult::No => pick(1),
+                rfd::MessageDialogResult::Cancel => None,
+            };
+            self.run_act(ctx, act.unwrap_or(Act::Close));
+            return;
+        }
         let mut chosen = None;
         let win = dialogs::Win { key: "message", title: &d.title, size: egui::vec2(300.0, 200.0), resizable: false, on_top };
         let closed = dialogs::alert(ctx, win, |ui| {
