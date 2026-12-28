@@ -266,6 +266,8 @@ pub struct Player {
     history_last: String,
     /// the seek bar's preview picture, started the first time it is wanted
     preview: Option<preview::Preview>,
+    /// the preview's GL side, served from the video area's paint callback
+    preview_gl: preview::SharedGl,
     /// the chapters of the playing file: (start, title), and the path they belong to
     chapters: (String, Vec<(f64, String)>),
     /// the next open() is one of several files given together: no folder around it
@@ -372,6 +374,7 @@ impl Player {
             mpv.observe(i as u64 + 1, p);
         }
         let video = Arc::new(Mutex::new(Video::new(mpv.clone(), cc.get_proc_address.clone())));
+        let preview_gl = preview::shared_gl(cc.get_proc_address.clone());
         if smoke {
             video.lock().unwrap().want_probe = true;
         }
@@ -424,6 +427,7 @@ impl Player {
             history_dlg: None,
             history_last: String::new(),
             preview: None,
+            preview_gl,
             chapters: (String::new(), Vec::new()),
             no_folder_once: false,
             position_saved: Instant::now(),
@@ -1825,7 +1829,8 @@ impl Player {
         }
         let Some(path) = self.mpv.get_str("path").filter(|p| !p.contains("://")) else { return false };
         let ctx = ui.ctx().clone();
-        let pv = self.preview.get_or_insert_with(|| preview::Preview::start(&ctx));
+        let gl = self.preview_gl.clone();
+        let pv = self.preview.get_or_insert_with(|| preview::Preview::start(&ctx, gl));
         // ask in small steps, so a slow pointer does not ask for every pixel
         let step = (self.st.duration / 400.0).max(0.5);
         pv.ask(&path, (t / step).round() * step);
@@ -1993,10 +1998,12 @@ impl Player {
 
         // always painted: the first call creates mpv's render context
         let video = self.video.clone();
+        let preview_gl = self.preview_gl.clone();
         let idle = self.st.idle;
         let cb = egui_glow::CallbackFn::new(move |info, painter| {
             let vp = info.viewport_in_pixels();
             video.lock().unwrap().paint(painter.gl(), vp.left_px, vp.from_bottom_px, vp.width_px, vp.height_px, !idle);
+            preview_gl.lock().unwrap().paint(painter.gl());
         });
         ui.painter().add(egui::PaintCallback { rect, callback: Arc::new(cb) });
         if idle {
@@ -2359,6 +2366,7 @@ impl eframe::App for Player {
         }
         if let Some(gl) = gl {
             self.video.lock().unwrap().destroy(gl);
+            self.preview_gl.lock().unwrap().destroy(gl);
         }
     }
 }
