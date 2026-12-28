@@ -32,6 +32,8 @@ const RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
 const RENDER_PARAM_OPENGL_FBO: c_int = 3;
 const RENDER_PARAM_FLIP_Y: c_int = 4;
 const RENDER_PARAM_BLOCK_FOR_TARGET_TIME: c_int = 12;
+// mpv 0.43+: which renderer draws into the render context; older libmpv ignores it
+const RENDER_PARAM_RENDERER: c_int = 23;
 
 
 #[repr(C)]
@@ -261,13 +263,27 @@ impl Mpv {
         };
         self.get_proc = Some(boxed);
         let api_type = cstr("opengl");
-        let mut params = [
-            RenderParam { kind: RENDER_PARAM_API_TYPE, data: api_type.as_ptr() as *mut c_void },
-            RenderParam { kind: RENDER_PARAM_OPENGL_INIT_PARAMS, data: &mut init as *mut _ as *mut c_void },
-            RenderParam { kind: RENDER_PARAM_INVALID, data: ptr::null_mut() },
-        ];
+        // gpu-next (libplacebo) applies Dolby Vision reshaping and does better HDR tone
+        // mapping; the old gpu renderer drops the Dolby Vision data, so profile 5 files
+        // come out green and purple. Fall back to gpu if gpu-next does not start.
+        let gpu_next = cstr("gpu-next");
         let mut ctx: RenderCtx = ptr::null_mut();
-        let r = unsafe { (self.api.render_create)(&mut ctx, self.handle, params.as_mut_ptr()) };
+        let mut r = -1;
+        for renderer in [Some(&gpu_next), None] {
+            let mut params = vec![
+                RenderParam { kind: RENDER_PARAM_API_TYPE, data: api_type.as_ptr() as *mut c_void },
+                RenderParam { kind: RENDER_PARAM_OPENGL_INIT_PARAMS, data: &mut init as *mut _ as *mut c_void },
+            ];
+            if let Some(name) = renderer {
+                params.push(RenderParam { kind: RENDER_PARAM_RENDERER, data: name.as_ptr() as *mut c_void });
+            }
+            params.push(RenderParam { kind: RENDER_PARAM_INVALID, data: ptr::null_mut() });
+            ctx = ptr::null_mut();
+            r = unsafe { (self.api.render_create)(&mut ctx, self.handle, params.as_mut_ptr()) };
+            if r >= 0 {
+                break;
+            }
+        }
         if r < 0 {
             return Err(format!("mpv_render_context_create: {}", self.error(r)));
         }

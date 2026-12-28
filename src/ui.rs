@@ -325,7 +325,10 @@ impl Player {
             ("resume-playback", if smoke || watch_dir.is_empty() { "no" } else { "yes" }),
             ("volume", &volume),
             ("vo", "libmpv"),
-            ("hwdec", "auto-safe"),
+            // on macOS the zero-copy VideoToolbox textures are rectangle textures that the
+            // gpu-next scalers cannot sample (the scaler is then switched off), so decode in
+            // hardware and copy the frames back; elsewhere keep zero-copy
+            ("hwdec", if cfg!(target_os = "macos") { "auto-copy-safe" } else { "auto-safe" }),
             ("keep-open", "yes"), // stay on the last frame at the end, like MPC-HC
             ("idle", "yes"),
             ("osc", "no"),
@@ -333,7 +336,8 @@ impl Player {
             ("input-vo-keyboard", "no"),
             ("config", "no"),
             ("terminal", if smoke { "yes" } else { "no" }),
-            ("msg-level", "all=warn"),
+            // the smoke test also logs which renderer (gpu-next or gpu) draws the video
+            ("msg-level", if smoke { "all=warn,libmpv_render=v" } else { "all=warn" }),
             ("ytdl", if ytdl_path.is_empty() { "no" } else { "yes" }),
             ("script-opts", &ytdl_opts),
             ("ytdl-format", &ytdl_format),
