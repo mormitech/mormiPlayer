@@ -16,6 +16,9 @@ gh release view "$TAG" --repo "$REPO" --json isDraft -q .isDraft | grep -qx true
 
 # cgo-style link fix: build against Xcode's SDK
 export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+# libmpv from mpv's main branch: its render API has the gpu-next renderer (Dolby Vision, HDR)
+export LIBMPV="${LIBMPV:-$HOME/.local/mpv-head/lib/libmpv.2.dylib}"
+[ -f "$LIBMPV" ] || { echo "no $LIBMPV: run scripts/build-libmpv-mac.sh first"; exit 1; }
 packaging/macos/make-app.sh
 
 OUT="$(mktemp -d)"

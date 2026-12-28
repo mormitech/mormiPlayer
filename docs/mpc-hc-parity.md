@@ -202,7 +202,7 @@ with MPC-HC's. These features exist only in MPC-BE and are labelled
 | Navigate → Jump: small 1 s / medium 5 s / large 20 s, next/previous keyframe (Shift+Right/Left), Jump to Beginning (Home) | ✅ (distances in Options → Tweaks, #49) | #101 |
 | Subtitle Forced Only, Reload, auto-reload when the file changes, .lrc lyrics, Position Up/Down/Left/Right/Restore | ✅ (left/right moves the lines to an edge, mpv has no sideways step; Save Subtitle is #30) | #102 |
 | Move to primary screen, toggle drag-by-video | ⬜ | #103 |
-| HDR / Dolby Vision output, tone mapping | ⬜ | #104 |
+| HDR / Dolby Vision output, tone mapping | 🟡 (0.16.0: gpu-next renderer, so Dolby Vision profile 5 colours and HDR tone mapping are right on macOS and Windows; Linux uses the distro libmpv, still gpu; no HDR passthrough) | #104 |
 | Next/previous video stream (Video Track menu) | ✅ | #105 |
 | Portable settings | ⬜ | #106 |
 | Dark theme options, extra After Playback actions, media controls, subtitle preferences | ⬜ | notes on #13, #56, #79, #60 |
