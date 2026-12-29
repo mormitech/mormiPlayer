@@ -3,10 +3,12 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod cmdline;
+mod display;
 mod folder;
 mod instance;
 mod look;
 mod mpv;
+mod netfs;
 mod paths;
 mod settings;
 mod ui;
