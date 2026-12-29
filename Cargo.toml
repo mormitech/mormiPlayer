@@ -1,6 +1,6 @@
 [package]
 name = "mormiplayer"
-version = "0.16.1"
+version = "0.17.0"
 edition = "2021"
 description = "mormiPlayer: an MPC-HC style video player built on libmpv"
 license = "GPL-3.0-or-later"
@@ -23,6 +23,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = { version = "0.3", default-features = false }
+libc = "0.2"
 
 [build-dependencies]
 winresource = "0.1"

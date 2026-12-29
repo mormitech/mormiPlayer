@@ -23,6 +23,7 @@ pub const EVENT_SHUTDOWN: c_int = 1;
 pub const EVENT_END_FILE: c_int = 7;
 pub const EVENT_FILE_LOADED: c_int = 8;
 pub const EVENT_PROPERTY_CHANGE: c_int = 22;
+pub const EVENT_HOOK: c_int = 25;
 
 pub const END_FILE_REASON_ERROR: c_int = 4;
 
@@ -49,6 +50,12 @@ pub struct EventProperty {
     pub name: *const c_char,
     pub format: c_int,
     pub data: *mut c_void,
+}
+
+#[repr(C)]
+pub struct EventHook {
+    pub name: *const c_char,
+    pub id: u64,
 }
 
 #[repr(C)]
@@ -91,6 +98,8 @@ struct Api {
     get_property: unsafe extern "C" fn(Handle, *const c_char, c_int, *mut c_void) -> c_int,
     observe_property: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
     wait_event: unsafe extern "C" fn(Handle, f64) -> *mut Event,
+    hook_add: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
+    hook_continue: unsafe extern "C" fn(Handle, u64) -> c_int,
     set_wakeup_callback: unsafe extern "C" fn(Handle, Option<Callback>, *mut c_void),
     free: unsafe extern "C" fn(*mut c_void),
     error_string: unsafe extern "C" fn(c_int) -> *const c_char,
@@ -175,6 +184,8 @@ impl Api {
             get_property: sym!("mpv_get_property"),
             observe_property: sym!("mpv_observe_property"),
             wait_event: sym!("mpv_wait_event"),
+            hook_add: sym!("mpv_hook_add"),
+            hook_continue: sym!("mpv_hook_continue"),
             set_wakeup_callback: sym!("mpv_set_wakeup_callback"),
             free: sym!("mpv_free"),
             error_string: sym!("mpv_error_string"),
@@ -390,6 +401,16 @@ impl Mpv {
     pub fn observe(&self, id: u64, name: &str) {
         let n = cstr(name);
         unsafe { (self.api.observe_property)(self.handle, id, n.as_ptr(), FORMAT_NONE) };
+    }
+
+    /// Asks mpv to stop at a hook (e.g. "on_load") and send EVENT_HOOK; answer with hook_continue.
+    pub fn hook_add(&self, name: &str, userdata: u64, priority: i32) {
+        let n = cstr(name);
+        unsafe { (self.api.hook_add)(self.handle, userdata, n.as_ptr(), priority) };
+    }
+
+    pub fn hook_continue(&self, id: u64) {
+        unsafe { (self.api.hook_continue)(self.handle, id) };
     }
 
     /// Takes the next pending event without waiting. The pointer is valid until the next call.

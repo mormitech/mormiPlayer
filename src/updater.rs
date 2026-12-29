@@ -34,6 +34,8 @@ pub struct Release {
 }
 
 pub enum Msg {
+    /// a step of Download and Install, for the title bar ("Downloading the update… 42%")
+    Progress(String),
     UpToDate,
     Available(Release),
     Downloaded(PathBuf),
@@ -155,7 +157,9 @@ pub fn check(tx: Sender<Msg>) {
     });
 }
 
-fn download_verified(asset: &(String, String, u64), sums_url: &str) -> Result<PathBuf, String> {
+/// Downloads the package and checks it against the release's SHA256SUMS. `progress` gets
+/// (bytes so far, total bytes or 0 when unknown).
+fn download_verified(asset: &(String, String, u64), sums_url: &str, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf, String> {
     let mut sums = String::new();
     get(sums_url)?.read_to_string(&mut sums).map_err(|e| e.to_string())?;
     let expected = sums
@@ -173,7 +177,9 @@ fn download_verified(asset: &(String, String, u64), sums_url: &str) -> Result<Pa
     let mut out = fs::File::create(&dest).map_err(|e| e.to_string())?;
     let mut rd = get(&asset.1)?;
     let mut hash = Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut done = 0u64;
+    progress(0, asset.2);
     loop {
         let n = rd.read(&mut buf).map_err(|e| e.to_string())?;
         if n == 0 {
@@ -181,6 +187,8 @@ fn download_verified(asset: &(String, String, u64), sums_url: &str) -> Result<Pa
         }
         hash.update(&buf[..n]);
         out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+        done += n as u64;
+        progress(done, asset.2);
     }
     drop(out);
     let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
@@ -198,7 +206,7 @@ pub fn update_test() -> Result<String, String> {
     let (Some(asset), Some(sums)) = (r.asset.clone(), r.sums_url.clone()) else {
         return Err(format!("Release {} has no package or checksum file for this system", r.version));
     };
-    let pkg = download_verified(&asset, &sums)?;
+    let pkg = download_verified(&asset, &sums, &mut |_, _| {})?;
     install(&pkg)?;
     Ok(r.version)
 }
@@ -208,12 +216,34 @@ pub fn download(release: &Release, tx: Sender<Msg>) {
         let _ = tx.send(Msg::Failed("No package for this platform".into()));
         return;
     };
+    let version = release.version.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(match download_verified(&asset, &sums) {
+        // at most every 200 ms, and always the last step
+        let mut sent = std::time::Instant::now() - Duration::from_secs(1);
+        let mut last = String::new();
+        let mut progress = |done: u64, total: u64| {
+            let text = progress_text(&version, done, total);
+            if text != last && (sent.elapsed() >= Duration::from_millis(200) || total > 0 && done >= total) {
+                sent = std::time::Instant::now();
+                last = text.clone();
+                let _ = tx.send(Msg::Progress(text));
+            }
+        };
+        let res = download_verified(&asset, &sums, &mut progress);
+        let _ = tx.send(match res {
             Ok(p) => Msg::Downloaded(p),
             Err(e) => Msg::Failed(e),
         });
     });
+}
+
+/// "Downloading mormiPlayer 0.17.0… 42%", or the megabytes when the size is unknown.
+pub fn progress_text(version: &str, done: u64, total: u64) -> String {
+    if total > 0 {
+        format!("Downloading mormiPlayer {version}… {}%", (done * 100 / total).min(100))
+    } else {
+        format!("Downloading mormiPlayer {version}… {:.1} MB", done as f64 / 1_048_576.0)
+    }
 }
 
 fn sh_quote(s: &str) -> String {
@@ -468,7 +498,7 @@ mod net {
         let r = super::latest().unwrap().expect("no release published");
         let asset = r.asset.clone().expect("no package for this system in the release");
         let sums = r.sums_url.clone().expect("no SHA256SUMS.txt in the release");
-        let path = super::download_verified(&asset, &sums).unwrap();
+        let path = super::download_verified(&asset, &sums, &mut |_, _| {}).unwrap();
         println!("{} {}: {} verified", r.version, asset.0, path.display());
     }
 }

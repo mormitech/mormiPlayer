@@ -1902,12 +1902,13 @@ dependencies = [
 
 [[package]]
 name = "mormiplayer"
-version = "0.16.1"
+version = "0.17.0"
 dependencies = [
  "arboard",
  "chrono",
  "eframe",
  "keepawake",
+ "libc",
  "libloading 0.9.1",
  "md-5",
  "muda",

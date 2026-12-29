@@ -227,6 +227,8 @@ pub struct Player {
     dialog: Option<Dialog>,
     update_rx: Option<mpsc::Receiver<updater::Msg>>,
     update_pending: Option<updater::Release>,
+    /// the update step shown in the title bar while Check for Updates / Download and Install runs
+    update_status: Option<String>,
     started: Instant,
     seeking: Option<f64>,
     smoke: Option<f64>,
@@ -266,8 +268,14 @@ pub struct Player {
     history_last: String,
     /// the seek bar's preview picture, started the first time it is wanted
     preview: Option<preview::Preview>,
-    /// the preview's GL side, served from the video area's paint callback
-    preview_gl: preview::SharedGl,
+    /// the playing file is on a network share (SMB, NFS…): buffered like a stream
+    netfs: bool,
+    /// the display rate handed to mpv, and when it was last looked up
+    display_hz: f64,
+    display_checked: Instant,
+    /// dropped and late frames so far, and when that count last went up (status bar)
+    drops: i64,
+    drops_seen: Option<Instant>,
     /// the chapters of the playing file: (start, title), and the path they belong to
     chapters: (String, Vec<(f64, String)>),
     /// the next open() is one of several files given together: no folder around it
@@ -359,22 +367,35 @@ impl Player {
             ("cache", "auto"),
             ("cache-secs", "120"),
             ("demuxer-readahead-secs", "30"),
-            ("demuxer-max-bytes", "500MiB"),
+            // 120 s of 4K HDR (40-60 Mbit/s) is up to ~900 MB
+            ("demuxer-max-bytes", "1GiB"),
             ("demuxer-max-back-bytes", "150MiB"),
             ("cache-pause", "yes"),
             ("cache-pause-initial", "yes"),
             ("cache-pause-wait", "3"),
+            // audio is the clock. Display sync (display-resample, interpolation) was measured
+            // in 0.17.0: with the render API's frames drawn from egui's loop, mpv sees them late
+            // (1300+ delayed frames in 12 s, A/V off by 0.3 s), audio sync drops none
             ("video-sync", "audio"),
             ("network-timeout", "30"),
             // HTTP(S): reconnect a dropped connection instead of ending the stream
             ("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5"),
         ];
+        // MORMIPLAYER_MPV_OPTS="name=value,name=value": extra mpv options, for troubleshooting
+        let extra = std::env::var("MORMIPLAYER_MPV_OPTS").unwrap_or_default();
+        let mut opts = opts;
+        for kv in extra.split(',').filter(|s| !s.is_empty()) {
+            if let Some((k, v)) = kv.split_once('=') {
+                opts.push((k, v));
+            }
+        }
         let mpv = Arc::new(Mpv::new(&opts, wake).map_err(|e| format!("Could not start libmpv: {e}"))?);
+        // a file on a network share: turn the cache on before it opens (see poll_mpv)
+        mpv.hook_add("on_load", 0, 50);
         for (i, p) in ["track-list", "pause", "duration", "media-title", "idle-active", "dwidth", "dheight", "playlist", "chapter-list"].iter().enumerate() {
             mpv.observe(i as u64 + 1, p);
         }
         let video = Arc::new(Mutex::new(Video::new(mpv.clone(), cc.get_proc_address.clone())));
-        let preview_gl = preview::shared_gl(cc.get_proc_address.clone());
         if smoke {
             video.lock().unwrap().want_probe = true;
         }
@@ -395,6 +416,7 @@ impl Player {
             error: None,
             dialog: None,
             update_rx: None,
+            update_status: None,
             update_pending: None,
             started: Instant::now(),
             seeking: None,
@@ -427,7 +449,11 @@ impl Player {
             history_dlg: None,
             history_last: String::new(),
             preview: None,
-            preview_gl,
+            netfs: false,
+            display_hz: 0.0,
+            display_checked: Instant::now() - Duration::from_secs(10),
+            drops: 0,
+            drops_seen: None,
             chapters: (String::new(), Vec::new()),
             no_folder_once: false,
             position_saved: Instant::now(),
@@ -1248,6 +1274,7 @@ impl Player {
         updater::check(tx);
         self.update_rx = Some(rx);
         self.set_osd("Checking for updates…");
+        self.update_status = Some("Checking for updates…".into());
     }
 
     fn dialog(&mut self, title: &str, text: impl Into<String>, buttons: &[(&str, Act)]) {
@@ -1272,7 +1299,9 @@ impl Player {
                     let (tx, rx) = mpsc::channel();
                     updater::download(r, tx);
                     self.update_rx = Some(rx);
-                    self.set_osd(format!("Downloading mormiPlayer {}…", r.version));
+                    let v = r.version.clone();
+                    self.set_osd(format!("Downloading mormiPlayer {v}…"));
+                    self.update_status = Some(updater::progress_text(&v, 0, 1));
                 }
             }
         }
@@ -1534,6 +1563,21 @@ impl Player {
                         tracks_changed = true;
                     }
                 }
+                mpv::EVENT_HOOK => {
+                    // on_load: mpv is about to open the file. A file on a mounted network share
+                    // looks local to mpv, which then reads it without a cache, so a slow moment
+                    // of the share stalls playback: buffer it like a network stream
+                    let h = unsafe { &*(e.data as *const mpv::EventHook) };
+                    let id = h.id;
+                    let path = self.mpv.get_str("stream-open-filename").unwrap_or_default();
+                    self.netfs = crate::netfs::is_network_path(&path);
+                    if self.netfs {
+                        self.mpv.set_str("file-local-options/cache", "yes");
+                        // fewer, larger reads over SMB/NFS
+                        self.mpv.set_str("file-local-options/stream-buffer-size", "4MiB");
+                    }
+                    self.mpv.hook_continue(id);
+                }
                 mpv::EVENT_FILE_LOADED => {
                     tracks_changed = true;
                     self.smoke_loaded = true;
@@ -1569,7 +1613,7 @@ impl Player {
         if tracks_changed {
             self.st.tracks = m.tracks();
         }
-        self.st.network = !self.st.idle && m.get_flag("demuxer-via-network").unwrap_or(false);
+        self.st.network = !self.st.idle && (self.netfs || m.get_flag("demuxer-via-network").unwrap_or(false));
         if self.st.network {
             self.st.buffering = m.get_flag("paused-for-cache").unwrap_or(false).then(|| m.get_i64("cache-buffering-state").unwrap_or(0));
             self.st.cached_ahead = m.get_f64("demuxer-cache-duration").unwrap_or(0.0);
@@ -1579,12 +1623,50 @@ impl Player {
         }
     }
 
+    /// Keeps mpv told the display's refresh rate (the window may move to another display) and
+    /// notices dropped or late frames, which the status bar then shows for a few seconds.
+    fn watch_timing(&mut self, ctx: &egui::Context) {
+        if self.display_checked.elapsed() >= Duration::from_secs(2) {
+            self.display_checked = Instant::now();
+            let at = ctx.input(|i| i.viewport().outer_rect).map(|r| (r.center().x as f64, r.center().y as f64));
+            if let Some(hz) = crate::display::refresh_rate(at) {
+                if (hz - self.display_hz).abs() > 0.01 {
+                    self.display_hz = hz;
+                    self.mpv.set_str("display-fps-override", &format!("{hz}"));
+                }
+            }
+        }
+        if self.st.idle {
+            self.drops = 0;
+            self.drops_seen = None;
+            return;
+        }
+        let m = &self.mpv;
+        let n = m.get_i64("frame-drop-count").unwrap_or(0) + m.get_i64("decoder-frame-drop-count").unwrap_or(0) + m.get_i64("vo-delayed-frame-count").unwrap_or(0);
+        if n < self.drops {
+            self.drops = n; // a new file
+        } else if n > self.drops {
+            self.drops = n;
+            // the first frames of a file or a seek are not a stutter
+            if self.st.time > 2.0 && !self.st.paused && self.st.buffering.is_none() {
+                self.drops_seen = Some(Instant::now());
+            }
+        }
+    }
+
     fn poll_updates(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.update_rx else { return };
         let Ok(msg) = rx.try_recv() else { return };
+        if let updater::Msg::Progress(text) = msg {
+            self.update_status = Some(text);
+            ctx.request_repaint();
+            return;
+        }
         self.update_rx = None;
         self.osd = None;
+        self.update_status = None;
         match msg {
+            updater::Msg::Progress(_) => {}
             updater::Msg::UpToDate => {
                 self.dialog("Check for Updates", format!("mormiPlayer {} is the latest version.", updater::VERSION), &[("OK", Act::Close)])
             }
@@ -1611,8 +1693,18 @@ impl Player {
                     self.dialog("Check for Updates", head, &[("Open Release Page", Act::OpenReleasePage), ("Not Now", Act::Close)]);
                 }
             }
-            updater::Msg::Downloaded(pkg) => match updater::install(&pkg) {
-                Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            updater::Msg::Downloaded(pkg) => match {
+                // the title shows each step; the window closes right after
+                let v = self.update_pending.as_ref().map(|r| r.version.clone()).unwrap_or_default();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("Installing mormiPlayer {v}… - mormiPlayer")));
+                updater::install(&pkg)
+            } {
+                Ok(()) => {
+                    let v = self.update_pending.as_ref().map(|r| r.version.clone()).unwrap_or_default();
+                    self.update_status = Some(format!("Restarting with mormiPlayer {v}…"));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("Restarting with mormiPlayer {v}… - mormiPlayer")));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+                }
                 Err(e) => self.dialog("Check for Updates", format!("The update could not be installed.\n\n{e}"), &[("OK", Act::Close)]),
             },
         }
@@ -1686,6 +1778,13 @@ impl Player {
             "cached_ahead": self.st.cached_ahead,
             "avsync": self.mpv.get_f64("avsync"),
             "frame_drops": self.mpv.get_i64("frame-drop-count"),
+            "decoder_drops": self.mpv.get_i64("decoder-frame-drop-count"),
+            "vo_delayed": self.mpv.get_i64("vo-delayed-frame-count"),
+            "mistimed": self.mpv.get_i64("mistimed-frame-count"),
+            "video_sync": self.mpv.get_str("video-sync"),
+            "display_fps": self.mpv.get_f64("display-fps"),
+            "estimated_vf_fps": self.mpv.get_f64("estimated-vf-fps"),
+            "cache": self.mpv.get_str("cache"),
             "fullscreen": self.fullscreen,
             "preview": self.preview.as_ref().and_then(|p| p.shown.as_ref()).map(|(_, t, tex)| serde_json::json!({"time": t, "size": tex.resolution()})),
             "chapters": self.chapters.1.len(),
@@ -1829,8 +1928,7 @@ impl Player {
         }
         let Some(path) = self.mpv.get_str("path").filter(|p| !p.contains("://")) else { return false };
         let ctx = ui.ctx().clone();
-        let gl = self.preview_gl.clone();
-        let pv = self.preview.get_or_insert_with(|| preview::Preview::start(&ctx, gl));
+        let pv = self.preview.get_or_insert_with(|| preview::Preview::start(&ctx));
         // ask in small steps, so a slow pointer does not ask for every pixel
         let step = (self.st.duration / 400.0).max(0.5);
         pv.ask(&path, (t / step).round() * step);
@@ -1978,6 +2076,13 @@ impl Player {
                         .on_hover_text("Seconds downloaded ahead of the playback position");
                     ui.add_space(8.0);
                 }
+                if let Some(at) = self.drops_seen.filter(|t| t.elapsed() < Duration::from_secs(5)) {
+                    let _ = at;
+                    ui.label(egui::RichText::new(format!("Dropped frames: {}", self.drops)).color(look::TEXT_WEAK))
+                        .on_hover_text("Frames dropped or shown late by the decoder or the display");
+                    ui.add_space(8.0);
+                    ctx_repaint_later(ui.ctx());
+                }
                 if !self.st.idle {
                     let t = ui.add(egui::Label::new(self.time_text()).sense(Sense::click())).on_hover_text("Click: time played / time left");
                     if t.clicked() {
@@ -1998,12 +2103,10 @@ impl Player {
 
         // always painted: the first call creates mpv's render context
         let video = self.video.clone();
-        let preview_gl = self.preview_gl.clone();
         let idle = self.st.idle;
         let cb = egui_glow::CallbackFn::new(move |info, painter| {
             let vp = info.viewport_in_pixels();
             video.lock().unwrap().paint(painter.gl(), vp.left_px, vp.from_bottom_px, vp.width_px, vp.height_px, !idle);
-            preview_gl.lock().unwrap().paint(painter.gl());
         });
         ui.painter().add(egui::PaintCallback { rect, callback: Arc::new(cb) });
         if idle {
@@ -2237,6 +2340,7 @@ impl eframe::App for Player {
         let ctx = ui.ctx().clone();
         let was_idle = self.st.idle;
         self.poll_mpv();
+        self.watch_timing(&ctx);
         if !self.st.idle {
             self.watch_subtitles();
         }
@@ -2279,11 +2383,15 @@ impl eframe::App for Player {
         self.native_menu(&ctx);
         self.shortcuts(&ctx);
 
-        let title = match &self.st.title {
+        let mut title = match &self.st.title {
             t if t.is_empty() => format!("mormiPlayer {}", updater::VERSION),
             _ if self.set.title_full_path && self.st.path.is_some() => format!("{} - mormiPlayer", self.st.path.as_ref().unwrap().display()),
             t => format!("{t} - mormiPlayer"),
         };
+        // Check for Updates / Download and Install: the step in front ("Downloading… 42%")
+        if let Some(s) = &self.update_status {
+            title = format!("{s} — {title}");
+        }
         if title != self.last_title {
             // only on change: every viewport command makes eframe paint again
             self.last_title = title.clone();
@@ -2366,7 +2474,6 @@ impl eframe::App for Player {
         }
         if let Some(gl) = gl {
             self.video.lock().unwrap().destroy(gl);
-            self.preview_gl.lock().unwrap().destroy(gl);
         }
     }
 }
@@ -2620,4 +2727,9 @@ mod tests {
         assert_eq!(fmt_time(0.0), "00:00:00");
         assert_eq!(fmt_time(3725.9), "01:02:05");
     }
+}
+
+/// Asks for one more frame in a second, so a status note that times out disappears.
+fn ctx_repaint_later(ctx: &egui::Context) {
+    ctx.request_repaint_after(Duration::from_secs(1));
 }

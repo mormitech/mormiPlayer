@@ -1,124 +1,26 @@
 //! The seek bar's preview picture (MPC-HC Options → Theme "video preview on seek bar hover"):
 //! a second, hidden mpv in its own thread opens the same file and seeks to the time under the
-//! pointer (to the nearest keyframe, which is quick). Its frame is drawn by mpv's renderer on the
-//! window's OpenGL context, like the main video (so Dolby Vision and HDR colours come out right),
-//! into a small framebuffer that is read back into a texture. Only local files: a network stream
-//! is not opened twice.
+//! pointer (to the nearest keyframe, which is quick).
+//!
+//! On macOS the thread has its own private OpenGL context, and mpv's renderer (gpu-next) draws
+//! the frame into a small framebuffer there, so Dolby Vision and HDR colours come out as in the
+//! main video. The context must be its own: two mpv renderers on the window's context change
+//! each other's GL state, which garbled subtitles and could crash. Elsewhere mpv writes a
+//! software screenshot (no Dolby Vision colours). Only local files: a network stream or a file
+//! on a network share is not opened twice.
 
+use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use eframe::glow::{self, HasContext};
-
-use crate::mpv::{self, GetProc, Mpv};
+use super::read_png;
+use crate::mpv::{self, Mpv};
 
 const PLAYBACK_RESTART: i32 = 21;
 /// The preview's width in pixels.
 pub const WIDTH: u32 = 240;
-
-/// The preview's GL side, served from the video area's paint callback (the GL context is
-/// current there): creates the preview mpv's render context, keeps its frames drawn, and reads
-/// the picture back when the worker has seeked.
-#[derive(Default)]
-pub struct Gl {
-    get_proc: Option<GetProc>,
-    mpv: Option<Arc<Mpv>>,
-    /// the render context exists, so the worker may load files
-    ready: bool,
-    failed: bool,
-    /// a seek finished: read back the frame at this size
-    job: Option<(String, f64, i32, i32)>,
-    tx: Option<Sender<Shot>>,
-    fbo: Option<glow::Framebuffer>,
-    tex: Option<glow::Texture>,
-    size: (i32, i32),
-}
-
-pub type SharedGl = Arc<Mutex<Gl>>;
-
-pub fn shared_gl(get_proc: Option<GetProc>) -> SharedGl {
-    Arc::new(Mutex::new(Gl { get_proc, ..Gl::default() }))
-}
-
-impl Gl {
-    pub fn paint(&mut self, gl: &glow::Context) {
-        let Some(m) = self.mpv.clone() else { return };
-        if !self.ready {
-            if self.failed {
-                return;
-            }
-            let Some(gp) = self.get_proc.clone() else {
-                self.failed = true;
-                return;
-            };
-            // the worker only holds the Arc and waits for `ready`; nothing else touches it now
-            let p = Arc::as_ptr(&m) as *mut Mpv;
-            if unsafe { (*p).init_gl(gp) }.is_err() {
-                self.failed = true;
-                return;
-            }
-            self.ready = true;
-        }
-        let update = m.render_update();
-        let job = self.job.take();
-        if update & 1 == 0 && job.is_none() {
-            return;
-        }
-        let (w, h) = job.as_ref().map(|j| (j.2, j.3)).unwrap_or(if self.size.0 > 0 { self.size } else { (WIDTH as i32, WIDTH as i32 * 9 / 16) });
-        unsafe {
-            let prev = gl.get_parameter_i32(glow::FRAMEBUFFER_BINDING) as u32;
-            if self.fbo.is_none() {
-                self.tex = gl.create_texture().ok();
-                self.fbo = gl.create_framebuffer().ok();
-            }
-            let (Some(fbo), Some(tex)) = (self.fbo, self.tex) else { return };
-            if self.size != (w, h) {
-                self.size = (w, h);
-                gl.bind_texture(glow::TEXTURE_2D, Some(tex));
-                gl.tex_image_2d(
-                    glow::TEXTURE_2D, 0, glow::RGBA8 as i32, w, h, 0, glow::RGBA, glow::UNSIGNED_BYTE,
-                    glow::PixelUnpackData::Slice(None),
-                );
-                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
-                gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
-                gl.bind_texture(glow::TEXTURE_2D, None);
-            }
-            let scissor = gl.is_enabled(glow::SCISSOR_TEST);
-            gl.disable(glow::SCISSOR_TEST);
-            // not flipped: row 0 of the framebuffer is the picture's top row, as read_pixels wants
-            m.render_fbo(fbo.0.get(), w, h, false);
-            if let Some((path, time, _, _)) = job {
-                let mut rgba = vec![0u8; (w * h * 4) as usize];
-                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(fbo));
-                gl.read_pixels(0, 0, w, h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut rgba)));
-                rgba.chunks_exact_mut(4).for_each(|px| px[3] = 255);
-                let image = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
-                if let Some(tx) = &self.tx {
-                    let _ = tx.send(Shot { path, time, image });
-                }
-            }
-            gl.bind_framebuffer(glow::FRAMEBUFFER, std::num::NonZeroU32::new(prev).map(glow::NativeFramebuffer));
-            if scissor {
-                gl.enable(glow::SCISSOR_TEST);
-            }
-        }
-        m.report_swap();
-    }
-
-    pub fn destroy(&mut self, gl: &glow::Context) {
-        unsafe {
-            if let Some(f) = self.fbo.take() {
-                gl.delete_framebuffer(f);
-            }
-            if let Some(t) = self.tex.take() {
-                gl.delete_texture(t);
-            }
-        }
-    }
-}
 
 struct Shot {
     path: String,
@@ -136,14 +38,13 @@ pub struct Preview {
 }
 
 impl Preview {
-    pub fn start(ctx: &egui::Context, gl: SharedGl) -> Preview {
+    pub fn start(ctx: &egui::Context) -> Preview {
         let (tx, rx_req) = channel::<(String, f64)>();
         let (tx_shot, rx) = channel::<Shot>();
-        gl.lock().unwrap().tx = Some(tx_shot);
         let ctx = ctx.clone();
         std::thread::Builder::new()
             .name("seek-preview".into())
-            .spawn(move || worker(rx_req, gl, ctx))
+            .spawn(move || worker(rx_req, tx_shot, ctx))
             .ok();
         Preview { tx, rx, asked: None, shown: None }
     }
@@ -166,7 +67,9 @@ impl Preview {
     }
 }
 
-fn wait_for(m: &Mpv, event: i32, limit: Duration) -> bool {
+/// Waits for an mpv event; `tick` runs in between (draws frames mpv hands to the renderer, so
+/// its video output does not wait for us).
+fn wait_for(m: &Mpv, event: i32, limit: Duration, gpu: &mut Option<G>) -> bool {
     let until = Instant::now() + limit;
     while Instant::now() < until {
         while let Some(e) = m.next_event() {
@@ -177,14 +80,17 @@ fn wait_for(m: &Mpv, event: i32, limit: Duration) -> bool {
                 return false;
             }
         }
+        if let Some(g) = gpu.as_mut() {
+            g.drain(m);
+        }
         std::thread::sleep(Duration::from_millis(4));
     }
     false
 }
 
-fn worker(rx: Receiver<(String, f64)>, gl: SharedGl, ctx: egui::Context) {
-    let opts: Vec<(&str, &str)> = vec![
-        ("vo", "libmpv"),
+fn options(gpu: bool, vf: &str) -> Vec<(&str, &str)> {
+    let mut opts: Vec<(&str, &str)> = vec![
+        ("vo", if gpu { "libmpv" } else { "null" }),
         ("ao", "null"),
         ("aid", "no"),
         ("sid", "no"),
@@ -202,27 +108,35 @@ fn worker(rx: Receiver<(String, f64)>, gl: SharedGl, ctx: egui::Context) {
         ("hr-seek", "no"),
         ("vd-lavc-threads", "2"),
     ];
-    let repaint = ctx.clone();
-    let Ok(m) = Mpv::new(&opts, Box::new(move || repaint.request_repaint())) else { return };
-    let m = Arc::new(m);
-    gl.lock().unwrap().mpv = Some(m.clone());
-    ctx.request_repaint();
-    // the render context is made on the GL thread; without it mpv would turn video off
-    let until = Instant::now() + Duration::from_secs(10);
-    loop {
-        let (ready, failed) = {
-            let g = gl.lock().unwrap();
-            (g.ready, g.failed)
-        };
-        if ready {
-            break;
-        }
-        if failed || Instant::now() > until {
-            return;
-        }
-        ctx.request_repaint();
-        std::thread::sleep(Duration::from_millis(20));
+    if !gpu {
+        opts.extend([("vf", vf), ("screenshot-format", "png"), ("screenshot-png-compression", "1")]);
     }
+    opts
+}
+
+fn worker(rx: Receiver<(String, f64)>, tx: Sender<Shot>, ctx: egui::Context) {
+    let vf = format!("scale=w={WIDTH}:h=-2");
+    #[cfg(target_os = "macos")]
+    let mut gpu: Option<G> = gpu::Gpu::new().ok();
+    #[cfg(not(target_os = "macos"))]
+    let mut gpu: Option<G> = None;
+
+    // with the GPU: mpv's render context on this thread's own GL context, else a software shot
+    let mut m = None;
+    if let Some(g) = &gpu {
+        if let Ok(mut mm) = Mpv::new(&options(true, &vf), Box::new(|| {})) {
+            if mm.init_gl(g.get_proc()).is_ok() {
+                m = Some(mm);
+            }
+        }
+    }
+    if m.is_none() {
+        gpu = None;
+        m = Mpv::new(&options(false, &vf), Box::new(|| {})).ok();
+    }
+    let Some(m) = m else { return };
+
+    let file: PathBuf = std::env::temp_dir().join(format!("mormiplayer-preview-{}.png", std::process::id()));
     let mut loaded = String::new();
     while let Ok(mut req) = rx.recv() {
         // only the newest request matters
@@ -232,7 +146,7 @@ fn worker(rx: Receiver<(String, f64)>, gl: SharedGl, ctx: egui::Context) {
         let (path, time) = req;
         if path != loaded {
             loaded.clear();
-            if m.command(&["loadfile", &path, "replace"]).is_err() || !wait_for(&m, mpv::EVENT_FILE_LOADED, Duration::from_secs(5)) {
+            if m.command(&["loadfile", &path, "replace"]).is_err() || !wait_for(&m, mpv::EVENT_FILE_LOADED, Duration::from_secs(5), &mut gpu) {
                 continue;
             }
             loaded = path.clone();
@@ -241,13 +155,179 @@ fn worker(rx: Receiver<(String, f64)>, gl: SharedGl, ctx: egui::Context) {
         if m.command(&["seek", &t, "absolute+keyframes"]).is_err() {
             continue;
         }
-        if !wait_for(&m, PLAYBACK_RESTART, Duration::from_secs(3)) {
+        if !wait_for(&m, PLAYBACK_RESTART, Duration::from_secs(3), &mut gpu) {
             continue;
         }
-        let (dw, dh) = (m.get_i64("dwidth").unwrap_or(16), m.get_i64("dheight").unwrap_or(9));
-        let w = WIDTH as i32;
-        let h = ((w as i64 * dh / dw.max(1)) as i32).clamp(16, w * 2) & !1;
-        gl.lock().unwrap().job = Some((path, time, w, h));
-        ctx.request_repaint();
+        let image = if let Some(g) = gpu.as_mut() {
+            let (dw, dh) = (m.get_i64("dwidth").unwrap_or(16), m.get_i64("dheight").unwrap_or(9));
+            let w = WIDTH as i32;
+            let h = ((w as i64 * dh / dw.max(1)) as i32).clamp(16, w * 2) & !1;
+            g.shot(&m, w, h)
+        } else {
+            let f = file.to_string_lossy().into_owned();
+            if m.command(&["screenshot-to-file", &f, "video"]).is_err() {
+                continue;
+            }
+            read_png(&file).ok().map(|(w, h, rgba)| egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba))
+        };
+        if let Some(image) = image {
+            let _ = tx.send(Shot { path, time, image });
+            ctx.request_repaint();
+        }
+    }
+    let _ = std::fs::remove_file(&file);
+    // mpv's render context goes before the GL context it lives in
+    drop(m);
+    drop(gpu);
+}
+
+#[cfg(target_os = "macos")]
+type G = gpu::Gpu;
+#[cfg(not(target_os = "macos"))]
+type G = NoGpu;
+
+#[cfg(not(target_os = "macos"))]
+struct NoGpu;
+#[cfg(not(target_os = "macos"))]
+impl NoGpu {
+    fn get_proc(&self) -> mpv::GetProc {
+        unreachable!()
+    }
+    fn drain(&mut self, _: &Mpv) {}
+    fn shot(&mut self, _: &Mpv, _: i32, _: i32) -> Option<egui::ColorImage> {
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod gpu {
+    //! A private, windowless OpenGL context (CGL) for the preview thread.
+    use std::ffi::{c_void, CStr};
+    use std::ptr;
+    use std::sync::Arc;
+
+    use eframe::egui;
+    use eframe::glow::{self, HasContext};
+
+    use crate::mpv::{GetProc, Mpv};
+
+    type CglPixelFormat = *mut c_void;
+    type CglContext = *mut c_void;
+    const PFA_ACCELERATED: i32 = 73;
+    const PFA_ALLOW_OFFLINE_RENDERERS: i32 = 96;
+    const PFA_OPENGL_PROFILE: i32 = 99;
+    const OGLP_VERSION_GL4_CORE: i32 = 0x4100;
+
+    #[link(name = "OpenGL", kind = "framework")]
+    extern "C" {
+        fn CGLChoosePixelFormat(attribs: *const i32, pix: *mut CglPixelFormat, npix: *mut i32) -> i32;
+        fn CGLDestroyPixelFormat(pix: CglPixelFormat) -> i32;
+        fn CGLCreateContext(pix: CglPixelFormat, share: CglContext, ctx: *mut CglContext) -> i32;
+        fn CGLDestroyContext(ctx: CglContext) -> i32;
+        fn CGLSetCurrentContext(ctx: CglContext) -> i32;
+    }
+
+    pub struct Gpu {
+        cgl: CglContext,
+        lib: Arc<libloading::Library>,
+        gl: glow::Context,
+        fbo: glow::Framebuffer,
+        tex: glow::Texture,
+        size: (i32, i32),
+    }
+
+    impl Gpu {
+        pub fn new() -> Result<Gpu, String> {
+            unsafe {
+                let attribs = [PFA_OPENGL_PROFILE, OGLP_VERSION_GL4_CORE, PFA_ACCELERATED, PFA_ALLOW_OFFLINE_RENDERERS, 0];
+                let mut pix: CglPixelFormat = ptr::null_mut();
+                let mut n = 0;
+                if CGLChoosePixelFormat(attribs.as_ptr(), &mut pix, &mut n) != 0 || pix.is_null() {
+                    return Err("no OpenGL pixel format".into());
+                }
+                let mut cgl: CglContext = ptr::null_mut();
+                let r = CGLCreateContext(pix, ptr::null_mut(), &mut cgl);
+                CGLDestroyPixelFormat(pix);
+                if r != 0 || cgl.is_null() {
+                    return Err("no OpenGL context".into());
+                }
+                CGLSetCurrentContext(cgl);
+                let lib = Arc::new(
+                    libloading::Library::new("/System/Library/Frameworks/OpenGL.framework/OpenGL").map_err(|e| e.to_string())?,
+                );
+                let l = lib.clone();
+                let gl = glow::Context::from_loader_function_cstr(move |name| lookup(&l, name));
+                let fbo = gl.create_framebuffer()?;
+                let tex = gl.create_texture()?;
+                Ok(Gpu { cgl, lib, gl, fbo, tex, size: (0, 0) })
+            }
+        }
+
+        pub fn get_proc(&self) -> GetProc {
+            let l = self.lib.clone();
+            Arc::new(move |name: &CStr| lookup(&l, name))
+        }
+
+        fn resize(&mut self, w: i32, h: i32) {
+            if self.size == (w, h) {
+                return;
+            }
+            self.size = (w, h);
+            unsafe {
+                let gl = &self.gl;
+                gl.bind_texture(glow::TEXTURE_2D, Some(self.tex));
+                gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, w, h, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
+                gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(self.tex), 0);
+                gl.bind_texture(glow::TEXTURE_2D, None);
+            }
+        }
+
+        fn draw(&mut self, m: &Mpv, w: i32, h: i32) {
+            self.resize(w, h);
+            // not flipped: row 0 of the framebuffer is the picture's top row, as read_pixels wants
+            m.render_fbo(self.fbo.0.get(), w, h, false);
+            m.report_swap();
+        }
+
+        /// Draws a frame mpv has handed over, if any, so its video output does not stall.
+        pub fn drain(&mut self, m: &Mpv) {
+            if m.render_update() & 1 != 0 {
+                let (w, h) = if self.size.0 > 0 { self.size } else { (super::WIDTH as i32, super::WIDTH as i32 * 9 / 16) };
+                self.draw(m, w, h);
+            }
+        }
+
+        /// Draws the current frame at w×h and reads it back.
+        pub fn shot(&mut self, m: &Mpv, w: i32, h: i32) -> Option<egui::ColorImage> {
+            m.render_update();
+            self.draw(m, w, h);
+            let mut rgba = vec![0u8; (w * h * 4) as usize];
+            unsafe {
+                self.gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(self.fbo));
+                self.gl.read_pixels(0, 0, w, h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut rgba)));
+            }
+            rgba.chunks_exact_mut(4).for_each(|px| px[3] = 255);
+            Some(egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba))
+        }
+    }
+
+    impl Drop for Gpu {
+        fn drop(&mut self) {
+            unsafe {
+                self.gl.delete_framebuffer(self.fbo);
+                self.gl.delete_texture(self.tex);
+                CGLSetCurrentContext(ptr::null_mut());
+                CGLDestroyContext(self.cgl);
+            }
+        }
+    }
+
+    fn lookup(lib: &libloading::Library, name: &CStr) -> *const c_void {
+        unsafe {
+            lib.get::<unsafe extern "C" fn()>(name.to_bytes_with_nul())
+                .map(|s| *s as *const c_void)
+                .unwrap_or(ptr::null())
+        }
     }
 }
