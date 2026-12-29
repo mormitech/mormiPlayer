@@ -270,6 +270,8 @@ pub struct Player {
     preview: Option<preview::Preview>,
     /// the playing file is on a network share (SMB, NFS…): buffered like a stream
     netfs: bool,
+    /// frames drawn so far, up to a few (the startup focus on Windows)
+    startup_frames: u32,
     /// the display rate handed to mpv, and when it was last looked up
     display_hz: f64,
     display_checked: Instant,
@@ -450,6 +452,7 @@ impl Player {
             history_last: String::new(),
             preview: None,
             netfs: false,
+            startup_frames: 0,
             display_hz: 0.0,
             display_checked: Instant::now() - Duration::from_secs(10),
             drops: 0,
@@ -2338,6 +2341,16 @@ impl eframe::App for Player {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Windows: eframe creates the window hidden and shows it after the first frame, and
+        // Windows then often leaves it inactive (white title bar, no keyboard focus until it is
+        // clicked). Ask for focus once it is on screen
+        if self.startup_frames < 4 {
+            self.startup_frames += 1;
+            if cfg!(windows) && self.startup_frames == 3 && self.smoke.is_none() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            ctx.request_repaint();
+        }
         let was_idle = self.st.idle;
         self.poll_mpv();
         self.watch_timing(&ctx);
