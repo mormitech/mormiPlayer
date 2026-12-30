@@ -272,6 +272,8 @@ pub struct Player {
     netfs: bool,
     /// frames drawn so far, up to a few (the startup focus on Windows)
     startup_frames: u32,
+    /// frames to wait before a system message box opens (the title updates first)
+    dialog_delay: u8,
     /// the display rate handed to mpv, and when it was last looked up
     display_hz: f64,
     display_checked: Instant,
@@ -453,6 +455,7 @@ impl Player {
             preview: None,
             netfs: false,
             startup_frames: 0,
+            dialog_delay: 0,
             display_hz: 0.0,
             display_checked: Instant::now() - Duration::from_secs(10),
             drops: 0,
@@ -1276,11 +1279,13 @@ impl Player {
         let (tx, rx) = mpsc::channel();
         updater::check(tx);
         self.update_rx = Some(rx);
-        self.set_osd("Checking for updates…");
         self.update_status = Some("Checking for updates…".into());
     }
 
     fn dialog(&mut self, title: &str, text: impl Into<String>, buttons: &[(&str, Act)]) {
+        // the system box blocks the window: let the title catch up first (e.g. drop "Checking
+        // for updates…")
+        self.dialog_delay = 2;
         self.dialog = Some(Dialog {
             title: title.into(),
             text: text.into(),
@@ -1303,7 +1308,6 @@ impl Player {
                     updater::download(r, tx);
                     self.update_rx = Some(rx);
                     let v = r.version.clone();
-                    self.set_osd(format!("Downloading mormiPlayer {v}…"));
                     self.update_status = Some(updater::progress_text(&v, 0, 1));
                 }
             }
@@ -2251,6 +2255,11 @@ impl Player {
     fn draw_dialog(&mut self, ctx: &egui::Context) {
         let on_top = self.top_now;
         let Some(d) = &self.dialog else { return };
+        if self.dialog_delay > 0 {
+            self.dialog_delay -= 1;
+            ctx.request_repaint();
+            return;
+        }
         // the system's own message box, as mormiAmp and the other mormi apps show them (a smoke
         // run draws it in the window instead, as it must not wait for an answer)
         if self.smoke.is_none() {
